@@ -1,10 +1,10 @@
 /* 渲染层：把 art/ 的 sprite 画上 canvas，并持有动画中间量 view
    自由铺料版：卷体/切片/平面层全部按实际铺层动态生成（按层序列缓存） */
 
-import { PAL, mk } from '../../art/palette.js';
+import { PAL, mk, mulberry32 } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF, shopBack, customer } from '../../art/scenes.js';
-import { RACK, contentFills } from '../data/recipes.js';
+import { RACK, contentFills, orderMurmur, type Order } from '../data/recipes.js';
 import type { GameState } from './state.js';
 
 export interface Sprite { w: number; h: number; rows: string[] }
@@ -193,9 +193,33 @@ function shakeOff(s: GameState, id: string): number {
   return Math.sin(now * 0.05) * 1.5;
 }
 
-/** 订单挂签：图标盖在纸面上（水平居中），已备足的淡化 */
+/* 订单碎碎念：换单时按订单 id 派生种子随机选一条（同单内每帧稳定） */
+let murmurOrderId = '';
+let murmurText = '';
+function murmurFor(order: Order): string {
+  if (order.id !== murmurOrderId) {
+    murmurOrderId = order.id;
+    let seed = 9;
+    for (const ch of order.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    murmurText = orderMurmur(order, mulberry32(seed));
+  }
+  return murmurText;
+}
+
+/** 订单挂签：粗体单名（配方名/自由订单）→ 所需材料像素画 → 顾客碎碎念 */
 function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
   blit(ctx, ORDER_TAG, TAG_X, TAG_Y);
+  const cx = (TAG_X + ORDER_TAG.w / 2) * SCALE;
+  const FONT = '"Noto Sans SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+
+  // 单名（粗体，压在纸面红章线下方）
+  ctx.fillStyle = PAL.K;
+  ctx.font = `bold ${6 * SCALE}px ${FONT}`;
+  ctx.fillText(s.order.name, cx, (TAG_Y + 12) * SCALE);
+
+  // 所需材料：备足的淡化
   const fills = s.order.fills;
   const total = fills.length * 16 + (fills.length - 1) * 8;
   const x0 = TAG_X + Math.round((ORDER_TAG.w - total) / 2);
@@ -204,8 +228,20 @@ function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
   fills.forEach((id, i) => {
     const need = fills.filter(f => f === id).length;
     const ok = (counts[id] ?? 0) >= need;
-    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 13, 1, ok ? 0.35 : 1);
+    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 19, 1, ok ? 0.35 : 1);
   });
+
+  // 顾客碎碎念：写在纸面底部的写单线上，超宽时逐级缩小字号
+  const text = murmurFor(s.order);
+  const maxW = (ORDER_TAG.w - 8) * SCALE;
+  let fs = 5 * SCALE;
+  ctx.fillStyle = PAL.g;
+  ctx.font = `${fs}px ${FONT}`;
+  while (ctx.measureText(text).width > maxW && fs > 8) {
+    fs -= 1;
+    ctx.font = `${fs}px ${FONT}`;
+  }
+  ctx.fillText(text, cx, (TAG_Y + 36) * SCALE);
 }
 
 /* 顾客：按订单 id 选配色变体，换单时淡入 + 轻微呼吸浮动 */

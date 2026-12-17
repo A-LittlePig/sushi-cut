@@ -43,7 +43,7 @@ export function genOrder(): Order {
   }
   const pool = [...FILL_POOL].sort(() => Math.random() - 0.5);
   const picks = pool.slice(0, 1 + Math.floor(Math.random() * 3));
-  return { id: `rand-${Date.now() % 100000}`, name: '自由点单', fills: picks };
+  return { id: `rand-${Date.now() % 100000}`, name: '自由订单', fills: picks };
 }
 
 /** 实际铺层 → 参与计价/成卷外观的夹心序列（结构性材料不计入，重复铺也不计入） */
@@ -97,3 +97,28 @@ export const ING_NAME: Record<string, string> = {
   avocado: '牛油果',
   tamago: '玉子烧',
 };
+
+/** 顾客订单碎碎念模板：{0}/{1} 会被夹心食材名替换 */
+const MURMURS: string[] = [
+  '今天就好想吃{0}呀…',
+  '{0}要新鲜的哦',
+  '听说{0}配{1}是绝配？',
+  '上次那家的{0}太咸了',
+  '{0}多放点也没关系哦',
+  '师傅，卷要卷紧一点呀',
+  '切薄一点比较好入口…',
+  '快一点吧，肚子饿扁了',
+  '这单是老熟客，别搞砸',
+  '{0}要卷在正中间才行',
+];
+
+/** 按订单生成一条碎碎念；rnd 注入以便同一订单结果稳定 */
+export function orderMurmur(order: Order, rnd: () => number): string {
+  const tpl = MURMURS[Math.floor(rnd() * MURMURS.length) % MURMURS.length];
+  const names = order.fills.map(f => ING_NAME[f] ?? f);
+  const spare = FILL_POOL.filter(f => !order.fills.includes(f));
+  const second = names[1]
+    ?? ING_NAME[spare[Math.floor(rnd() * spare.length)] ?? 'tamago']
+    ?? '玉子烧';
+  return tpl.replace('{0}', names[0] ?? '寿司').replace('{1}', second);
+}
