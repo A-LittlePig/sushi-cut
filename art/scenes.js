@@ -207,6 +207,110 @@ export const BELL = mk([
 ".KssssssssssssK.",
 "..KKKKKKKKKKKK.."]);
 
+/* ============ 三区店面背景（启动时生成一张、每帧整张 blit）============
+   寿司店侧视构图，按 y 划分三个横带（与 render.ts 的布局常量对应）：
+   顾客区 0..52    墨绿墙面 + 暖灯 + 木腰线（订单挂签、顾客画在此带）
+   上餐台 52..114  柜台：后沿阴影 / 台面木纹 / 前立面（碟子、出餐铃放台面上）
+   厨师台 114..176 前景深色操作台（食材架、刀、案板） */
+export const ZONE = { WALL_END: 52, COUNTER_TOP: 58, COUNTER_BOT: 108, FRONT_TOP: 114 };
+
+export function shopBack(w, h){
+  const { WALL_END, COUNTER_TOP, COUNTER_BOT, FRONT_TOP } = ZONE;
+  const layers = [];
+  /* 基底：墙面 → 台面后沿阴影 → 台面木纹 → 前立面 → 厨师台 */
+  layers.push((x, y) => {
+    if(y < 5) return 'K';                                    // 顶部压边
+    if(y === 5) return 'G';
+    if(y < WALL_END){
+      if((x * 7 + y * 13) % 29 === 0) return 'e';            // 墙面斑点
+      return 'E';
+    }
+    if(y < COUNTER_TOP) return y < WALL_END + 3 ? 'K' : 'g'; // 台面后沿阴影
+    if(y < COUNTER_BOT){                                     // 台面木板：横板缝 + 细木纹
+      if((y - COUNTER_TOP) % 12 === 11) return 'M';          // 板缝
+      if(Math.sin(y * 0.9 + Math.sin(x * 0.02) * 1.4) > 0.72) return 'c';
+      if((x * 5 + y * 3) % 131 === 0) return 'M';            // 木节
+      return 'C';
+    }
+    if(y < FRONT_TOP){                                       // 台面前立面
+      if(y === COUNTER_BOT) return 'b';
+      if(y === FRONT_TOP - 1) return 'K';
+      return (x % 9 < 3) ? 'M' : 'c';
+    }
+    if(y === FRONT_TOP) return 'Kf';                          // 台面投影
+    if(y === FRONT_TOP + 1) return 'g';
+    if(y >= h - 2) return 'K';
+    return ((x * 3 + y * 7) % 23 === 0) ? 'g' : 'D';         // 厨师台石面
+  });
+  /* 木饰腰线（墙裙） */
+  layers.push((x, y) => {
+    if(y < 40 || y >= 50) return null;
+    if(y === 40 || y === 49) return 'K';
+    if(y === 41 || x % 17 < 2) return 'b';
+    return 'B';
+  });
+  /* 暖灯 ×2（灯杆 + 灯罩 + 暖光晕） */
+  const lamp = lx => (x, y) => {
+    const dx = Math.abs(x - lx);
+    if(y === 7 && dx < 2) return 'M';                        // 吊杆
+    if(y >= 8 && y <= 13){
+      const r = 3 - (y - 8);
+      if(dx <= r) return (dx === r || y === 13) ? 'K' : (y >= 12 ? 'H' : 'X');
+    }
+    return null;
+  };
+  layers.push(lamp(118));
+  layers.push(lamp(158));
+  return compose(w, h, (x, y) => {
+    for(let i = layers.length - 1; i >= 0; i--){
+      const c = layers[i](x, y);
+      if(c) return c;
+    }
+    return '.';
+  });
+}
+
+/* ============ 顾客（20×20 半身，站在柜台后；配色变体由 render 按订单 id 选） ============ */
+const CUSTOMER_BASE = [
+"......hhhhhhhh......",
+".....hhhhhhhhhh.....",
+"....hhhhhhhhhhhh....",
+"....hhffffffffhh....",
+"....hffffffffffh....",
+"....hffKffffKffh....",
+"....hffffffffffh....",
+"....hffffKKffffh....",
+".....hffffffffh.....",
+".......ffffff.......",
+"....cccffffffccc....",
+"..cccccccffccccccc..",
+".cccccccccccccccccc.",
+".cccccccccccccccccc.",
+".coooccccccccccoooc.",
+".coooccccccccccoooc.",
+"..cccccccccccccccc..",
+"..oooooooooooooooo..",
+"..oooooooooooooooo..",
+"..oooooooooooooooo.."];
+
+const HAIR_OF = ['K', 'D', 'M'];
+const COAT_OF = [
+  { c: 'R', o: 'r' },    // 红衣
+  { c: 'P', o: 'p' },    // 绿衣
+  { c: 'n', o: 'K' },    // 深外套
+  { c: 'M', o: 'K' },    // 棕衣
+];
+
+export function customer(v = 0){
+  const hair = HAIR_OF[v % HAIR_OF.length];
+  const coat = COAT_OF[Math.floor(v / HAIR_OF.length) % COAT_OF.length];
+  return mk(CUSTOMER_BASE.map(r => r
+    .replace(/h/g, hair)
+    .replace(/f/g, 'F')
+    .replace(/c/g, coat.c)
+    .replace(/o/g, coat.o)));
+}
+
 /* ============ 订单牌：餐厅挂签（顶部金属夹 + 木框 + 白纸） ============
    程序化生成 78×46；夹心图标由 render 层按订单内容盖在纸面上，
    备足的图标由 render 层淡化。 */

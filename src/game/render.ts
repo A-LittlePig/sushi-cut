@@ -3,7 +3,7 @@
 
 import { PAL, mk } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
-import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF } from '../../art/scenes.js';
+import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF, shopBack, customer } from '../../art/scenes.js';
 import { RACK, contentFills } from '../data/recipes.js';
 import type { GameState } from './state.js';
 
@@ -16,24 +16,28 @@ export const W = 256, H = 176;
 export const CUT_TOTAL = 5;
 const SEG = 48 / 6;
 
-/* ---- 布局（逻辑像素） ---- */
+/* ---- 布局（逻辑像素）：三区横带 —— 顾客区 0..52 / 上餐台 52..114 / 厨师台 114..176 ---- */
 const SLOT_GAP = 12;
+export const SLOT_Y = 120;                    // 食材架（厨师台）
 export const SLOT_POS = RACK.map((_, i) => {
   const rowW = RACK.length * 16 + (RACK.length - 1) * SLOT_GAP;
   const x0 = Math.round((W - rowW) / 2);
-  return { x: x0 + i * (16 + SLOT_GAP), y: 8 };
+  return { x: x0 + i * (16 + SLOT_GAP), y: SLOT_Y };
 });
-export const BOARD_X = 96, BOARD_Y = 56;      // 案板 64×20
-export const LOG_X = 104, LOG_Y = 58;         // 卷/铺层 48×16（案板中心 x=128）
-export const KNIFE_Y = 46;                    // 柳刃 32×12
-export const PLATE_X = 96, PLATE_Y = 118;     // 碟子 64×44
-export const SERVE_X = 200, SERVE_Y = 114;    // 出餐铃 16×8（右列）
+export const BOARD_X = 96, BOARD_Y = 150;     // 案板 64×20（厨师台前景）
+export const LOG_X = 104, LOG_Y = 152;        // 卷/铺层 48×16（案板中心 x=128）
+export const KNIFE_Y = 138;                   // 柳刃 32×12
+export const PLATE_X = 96, PLATE_Y = 60;      // 碟子 64×44（上餐台台面）
+export const SERVE_X = 204, SERVE_Y = 84;     // 出餐铃 16×8（台面右端）
 
 /* ---- 静态资源 ---- */
+const BACK = shopBack(W, H) as Sprite;                        // 三区店面背景（一次生成）
+const CUSTOMERS = Array.from({ length: 6 }, (_, i) => customer(i) as Sprite);
 const BOARD = board(64, 20);
 const PLATE = plate(64, 44);
-const ORDER_TAG = orderTag(78, 46) as Sprite;   // 订单挂签（78×46，左列）
-const TAG_X = 4, TAG_Y = 36;
+const ORDER_TAG = orderTag(78, 46) as Sprite;   // 订单挂签（78×46，顾客区墙面）
+const TAG_X = 6, TAG_Y = 4;
+const CUSTOMER_X = 186, CUSTOMER_Y = 30;        // 顾客 20×20（柜台后）
 const EMPTY_LOG = mk(Array.from({ length: 16 }, () => '.'.repeat(48)));
 
 /* ---- 按铺层序列动态生成（缓存键 = 层序列） ---- */
@@ -200,14 +204,28 @@ function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
   fills.forEach((id, i) => {
     const need = fills.filter(f => f === id).length;
     const ok = (counts[id] ?? 0) >= need;
-    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 15, 1, ok ? 0.35 : 1);
+    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 13, 1, ok ? 0.35 : 1);
   });
+}
+
+/* 顾客：按订单 id 选配色变体，换单时淡入 + 轻微呼吸浮动 */
+let shownOrder = '';
+let shownAt = 0;
+function drawCustomer(ctx: CanvasRenderingContext2D, s: GameState, t: number): void {
+  if (s.order.id !== shownOrder) { shownOrder = s.order.id; shownAt = t; }
+  const a = Math.min(1, (t - shownAt) / 350);
+  const bob = Math.round(Math.sin(t / 650) * 1);
+  const v = [...s.order.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  blit(ctx, CUSTOMERS[v % CUSTOMERS.length], CUSTOMER_X, CUSTOMER_Y + bob, 1, a);
 }
 
 /* ---- 主绘制 ---- */
 export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
   ctx.clearRect(0, 0, W * SCALE, H * SCALE);
   const t = performance.now();
+
+  // 三区店面背景（顾客区 / 上餐台 / 厨师台）
+  blit(ctx, BACK, 0, 0);
 
   // 食材架（自由铺料：不淡化，可重复取用；错按的抖动）
   RACK.forEach((id, i) => {
@@ -239,7 +257,8 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
     for (const p of view.pieces) blit(ctx, PIECE, p.x, p.y, 1, view.plateA);
   }
 
-  // 订单卡 + 出餐铃
+  // 顾客 + 订单卡 + 出餐铃
+  drawCustomer(ctx, s, t);
   drawOrderCard(ctx, s);
   if (s.phase === 'ready') blit(ctx, BELL, SERVE_X, SERVE_Y);
 
