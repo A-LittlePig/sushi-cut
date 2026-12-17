@@ -131,18 +131,18 @@ SPRITES.nori = mk([
 "..KKKKKKKKKKKK..",
 "................"]);
 
-/* 柳刃刀 32×12（侧视） */
+/* 柳刃刀 32×12（侧视：左侧收尖，下缘亮刃线，右侧木柄） */
 SPRITES.knife = mk([
 "................................",
-"..KKKKKKKKKKKKKKKKKKKKKKKKKKKK..",
-".KLLLLLLLLLLLLLLLLLLLLLLLLLLLLK.",
-".KLLLLLLLLLLLLLLLLLLLLLLLLLLLLK.",
-".KKKKKKKKKKKKKKKKKKKKKKKKKKKKKK.",
-"..........................KKKKKK",
-"..........................KDDDDK",
-"..........................KDgDgK",
-"..........................KDDDDK",
-"..........................KKKKKK",
+"................................",
+"..KKKKKKKKKKKKKKKKKKKKKKK.......",
+".KLLLLLLLLLLLLLLLLLLLLLD.KKKKKK.",
+".KLLLLLLLLLLLLLLLLLLLLLDKBBBBBBK",
+"..KWWWWWWWWWWWWWWWWWWWWDKbBBBBbK",
+"...KKKKKKKKKKKKKKKKKKKKDKBBBBBBK",
+".........................KKKKKK.",
+"................................",
+"................................",
 "................................",
 "................................"]);
 

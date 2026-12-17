@@ -60,7 +60,6 @@ export function cutPiece(fills){
 
 /* ============ 场景道具（程序化纹理） ============ */
 export function board(w = 64, h = 20){
-  const rnd = mulberry32(11);
   const rows = [];
   for(let y = 0; y < h; y++){
     let s = '';
@@ -68,8 +67,7 @@ export function board(w = 64, h = 20){
       if(y===0||y===h-1||x===0||x===w-1){ s += 'K'; continue; }
       if(y===1||x===1||x===w-2){ s += 'b'; continue; }
       const g = Math.sin(y*0.9 + Math.sin(x*0.12)*1.6 + x*0.06);
-      let c = g > 0.45 ? 'b' : 'B';
-      if(rnd() < 0.04) c = 'K';      // 木节
+      const c = g > 0.45 ? 'b' : 'B';
       s += c;
     }
     rows.push(s);
