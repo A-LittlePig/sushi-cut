@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SUSHI CUT — M0</title>
+<style>
+  :root{--bg:#171512;--line:#2c2823;--fg:#c9c2b6;--dim:#6f6a60;--err:#c2685f}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:13px/1.6 "Cascadia Mono",Consolas,"SFMono-Regular",Menlo,monospace;
+       display:flex;flex-direction:column;align-items:center;justify-content:center;
+       min-height:100vh;gap:14px;padding:16px}
+  h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.14em;color:#f2efe8}
+  #hud{display:flex;flex-direction:column;align-items:center;gap:2px}
+  #prompt{font-size:13px;color:#e4e1db;min-height:22px}
+  #prompt.err{color:var(--err)}
+  #keys{font-size:11px;color:var(--dim)}
+  #keys b{color:#a89f90;font-weight:600}
+  canvas{image-rendering:pixelated;border:1px solid var(--line);background:#1a1713}
+</style>
+</head>
+<body>
+<h1>SUSHI CUT — M0 核心循环</h1>
+<div id="hud">
+  <div id="prompt"></div>
+  <div id="keys">方向键 移动焦点 · <b>空格</b> 确认 / 下刀 · Tab 切换区域 · R 重来</div>
+</div>
+<canvas id="game"></canvas>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

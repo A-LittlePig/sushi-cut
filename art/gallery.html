@@ -40,7 +40,7 @@
 <body>
 <header>
   <h1>SUSHI CUT / 美术稿 v0.2</h1>
-  <div class="sub">低饱和调色板 · 数据在 art/*.js，本页只是查看器 · 双击即开（file:// 可用）</div>
+  <div class="sub">低饱和调色板 · 数据在 art/*.js，本页只是查看器 · dev server 下访问 /art/gallery.html</div>
 </header>
 <div class="bar">
   <span class="lbl">渲染</span>
@@ -53,10 +53,12 @@
 </div>
 <main id="app"></main>
 <div class="foot">sprite 为逻辑像素（食材 16×16 / 卷 48×16）· 调色板定义于 art/palette.js · 无抗锯齿</div>
-<script src="palette.js"></script>
-<script src="sprites.js"></script>
-<script src="scenes.js"></script>
-<script>
+<script type="module">
+import { PAL, TRANSPARENT } from './palette.js';
+import { SPRITES } from './sprites.js';
+import { board, plate, makiLog, sliceLog, cutPiece, flatStages, onBoard, FILL_OF, plated }
+  from './scenes.js';
+
 /* ============ 展示分组 ============ */
 const ING_NAME = { salmon:'三文鱼', tuna:'金枪鱼', cucumber:'黄瓜', avocado:'牛油果', tamago:'玉子烧' };
 /* 一套配方 → 铺料各阶段 + 卷成条，全部动态生成 */

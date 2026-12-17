@@ -1,6 +1,8 @@
 /* SUSHI CUT — 食材 / 道具 sprite（字符网格，'.' 为透明）
    食材统一 16×16；颜色只引用 palette.js 的 PAL 代号，
    改调色板即可全局换肤，本文件不需要动。 */
+import { mk } from './palette.js';
+
 const SPRITES = {};
 
 SPRITES.rice = mk([
@@ -143,3 +145,5 @@ SPRITES.knife = mk([
 "..........................KKKKKK",
 "................................",
 "................................"]);
+
+export { SPRITES };

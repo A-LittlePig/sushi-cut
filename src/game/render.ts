@@ -1,0 +1,158 @@
+/* 渲染层：把 art/ 的 sprite 画上 canvas，并持有动画中间量 view */
+
+import { PAL } from '../../art/palette.js';
+import { SPRITES } from '../../art/sprites.js';
+import { board, plate, makiLog, flatStages, sliceLog, cutPiece, FILL_OF } from '../../art/scenes.js';
+import { M0_RECIPE, SLOTS } from '../data/recipes.js';
+import type { GameState } from './state.js';
+
+export interface Sprite { w: number; h: number; rows: string[] }
+export interface Rect { id: string; x: number; y: number; w: number; h: number }
+
+export const SCALE = 4;
+export const W = 256, H = 176;
+
+export const CUT_TOTAL = 5;
+const SEG = 48 / 6;
+
+/* ---- 布局（逻辑像素） ---- */
+const SLOT_GAP = 12;
+export const SLOT_POS = SLOTS.map((_, i) => {
+  const rowW = SLOTS.length * 16 + (SLOTS.length - 1) * SLOT_GAP;
+  const x0 = Math.round((W - rowW) / 2);
+  return { x: x0 + i * (16 + SLOT_GAP), y: 8 };
+});
+export const BOARD_X = 96, BOARD_Y = 56;      // 案板 64×20
+export const LOG_X = 100, LOG_Y = 58;         // 卷/铺层 48×16
+export const KNIFE_Y = 46;                    // 柳刃 32×12
+export const PLATE_X = 96, PLATE_Y = 118;     // 碟子 64×44
+
+/* ---- 静态资源（按 M0 配方生成一次） ---- */
+const BOARD = board(64, 20);
+const PLATE = plate(64, 44);
+export const STAGES: Sprite[] = flatStages(M0_RECIPE.fills);
+const LOG: Sprite = makiLog(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
+const PIECE: Sprite = cutPiece(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
+
+const sliceCache = new Map<number, Sprite>();
+function sliced(cuts: number): Sprite {
+  if (!sliceCache.has(cuts)) sliceCache.set(cuts, sliceLog(LOG, cuts, 1) as Sprite);
+  return sliceCache.get(cuts)!;
+}
+
+/* ---- 动画中间量（由 fsm 的补间驱动） ---- */
+export const view = {
+  laySprite: null as Sprite | null,  // 正在落下的铺层
+  layY: 0,                           // 铺层落下的 y 偏移
+  rollK: -1,                         // 卷动画进度，<0 表示不在卷
+  knifeX: LOG_X + SEG * 1 - 16,
+  knifeY: KNIFE_Y,
+  knifeCut: 0,                       // 下刀深度偏移
+  plateA: 0,                         // 碟子/成品透明度
+  pieces: [] as { x: number; y: number }[],
+};
+
+export function resetView(): void {
+  view.laySprite = null;
+  view.layY = 0;
+  view.rollK = -1;
+  view.knifeX = LOG_X + SEG * 1 - 16;
+  view.knifeY = KNIFE_Y;
+  view.knifeCut = 0;
+  view.plateA = 0;
+  view.pieces = [];
+}
+
+/* ---- 焦点框来源由 main 注入（避免 render ↔ fsm 循环依赖） ---- */
+let focusProvider: (() => Rect | undefined) | null = null;
+export function setFocusProvider(fn: () => Rect | undefined): void {
+  focusProvider = fn;
+}
+
+/* ---- sprite → 离屏 canvas 缓存 ---- */
+const cache = new WeakMap<object, Map<number, HTMLCanvasElement>>();
+function raster(sp: Sprite, scale: number): HTMLCanvasElement {
+  let m = cache.get(sp);
+  if (!m) { m = new Map(); cache.set(sp, m); }
+  let c = m.get(scale);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = sp.w * scale;
+    c.height = sp.h * scale;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    for (let y = 0; y < sp.h; y++)
+      for (let x = 0; x < sp.w; x++) {
+        const col = (PAL as Record<string, string | undefined>)[sp.rows[y][x]];
+        if (!col) continue;
+        g.fillStyle = col;
+        g.fillRect(x * scale, y * scale, scale, scale);
+      }
+    m.set(scale, c);
+  }
+  return c;
+}
+
+/** 画一个 sprite；sx 为水平压缩系数（卷动画用），alpha 控制淡入 */
+function blit(ctx: CanvasRenderingContext2D, sp: Sprite, x: number, y: number, sx = 1, alpha = 1): void {
+  const c = raster(sp, SCALE);
+  const dw = Math.max(1, Math.round(sp.w * SCALE * sx));
+  const dx = Math.round(x * SCALE + (sp.w * SCALE - dw) / 2);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(c, dx, Math.round(y * SCALE), dw, Math.round(sp.h * SCALE));
+  ctx.globalAlpha = 1;
+}
+
+function focusBox(ctx: CanvasRenderingContext2D, r: Rect, t: number): void {
+  ctx.globalAlpha = 0.55 + 0.45 * Math.sin(t / 200);
+  ctx.strokeStyle = PAL.H;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(r.x * SCALE - 2, r.y * SCALE - 2, r.w * SCALE + 4, r.h * SCALE + 4);
+  ctx.globalAlpha = 1;
+}
+
+function shakeOff(s: GameState, id: string): number {
+  const until = s.shake[id] ?? 0;
+  const now = performance.now();
+  if (now >= until) return 0;
+  return Math.sin(now * 0.05) * 1.5;
+}
+
+/* ---- 主绘制 ---- */
+export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
+  ctx.clearRect(0, 0, W * SCALE, H * SCALE);
+  const t = performance.now();
+
+  // 食材槽（已用的淡化，错按的抖动）
+  SLOTS.forEach((id, i) => {
+    const { x, y } = SLOT_POS[i];
+    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x + shakeOff(s, id), y, 1, i < s.laid ? 0.3 : 1);
+  });
+
+  // 案板
+  blit(ctx, BOARD, BOARD_X, BOARD_Y);
+
+  if (s.phase === 'laying') {
+    if (view.laySprite) blit(ctx, view.laySprite, LOG_X, LOG_Y + view.layY);
+    else if (s.laid > 0) blit(ctx, STAGES[s.laid - 1], LOG_X, LOG_Y);
+  } else if (s.phase === 'rolling') {
+    const k = view.rollK;
+    if (k < 0.5) {
+      blit(ctx, STAGES[STAGES.length - 1], LOG_X, LOG_Y, 1 - (k / 0.5) * 0.6);  // 1 → 0.4
+    } else {
+      blit(ctx, LOG, LOG_X, LOG_Y, Math.min(1, 0.4 + ((k - 0.5) / 0.5) * 0.65)); // 0.4 → 1.05
+    }
+  } else if (s.phase === 'cutting') {
+    blit(ctx, sliced(s.cuts), LOG_X, LOG_Y);
+    blit(ctx, SPRITES.knife as Sprite, view.knifeX, view.knifeY + view.knifeCut);
+  } else if (s.phase === 'plating' || s.phase === 'done') {
+    blit(ctx, PLATE, PLATE_X, PLATE_Y, 1, view.plateA);
+    for (const p of view.pieces) blit(ctx, PIECE, p.x, p.y, 1, view.plateA);
+  }
+
+  // 焦点框
+  if (!s.busy) {
+    const f = focusProvider?.();
+    if (f) focusBox(ctx, f, t);
+  }
+}

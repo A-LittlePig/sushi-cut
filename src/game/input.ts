@@ -1,0 +1,74 @@
+/* 键盘输入：方向键空间导航焦点，Tab 换区域，空格/Enter 确认，R 重来 */
+
+import type { Rect } from './render.js';
+
+export interface Focusable extends Rect {
+  zone: string;
+}
+
+export interface InputHooks {
+  focusables(): Focusable[];
+  focus(): string;
+  setFocus(id: string): void;
+  confirm(): void;
+  restart(): void;
+}
+
+function center(f: Focusable): { x: number; y: number } {
+  return { x: f.x + f.w / 2, y: f.y + f.h / 2 };
+}
+
+/** 空间导航：朝 dx/dy 方向找「沿途最近 + 垂直偏差小」的候选 */
+function pick(hooks: InputHooks, dx: number, dy: number): void {
+  const list = hooks.focusables();
+  if (!list.length) return;
+  const cur = list.find(f => f.id === hooks.focus()) ?? list[0];
+  const c = center(cur);
+  let best: Focusable | null = null;
+  let bestScore = Infinity;
+  for (const o of list) {
+    if (o.id === cur.id) continue;
+    const oc = center(o);
+    const ddx = oc.x - c.x, ddy = oc.y - c.y;
+    if (dx !== 0 && Math.sign(ddx) !== dx) continue;
+    if (dy !== 0 && Math.sign(ddy) !== dy) continue;
+    const along = Math.abs(dx !== 0 ? ddx : ddy);
+    const perp = Math.abs(dx !== 0 ? ddy : ddx);
+    if (perp > 60) continue;
+    const score = along + perp * 2.5;
+    if (score < bestScore) { bestScore = score; best = o; }
+  }
+  if (best) hooks.setFocus(best.id);
+}
+
+/** Tab：在当前存在的区域之间循环跳转 */
+function tabZone(hooks: InputHooks): void {
+  const list = hooks.focusables();
+  if (!list.length) return;
+  const cur = list.find(f => f.id === hooks.focus());
+  const zones = [...new Set(list.map(f => f.zone))];
+  const zi = zones.indexOf(cur?.zone ?? zones[0]);
+  const nextZone = zones[(zi + 1) % zones.length];
+  hooks.setFocus(list.find(f => f.zone === nextZone)!.id);
+}
+
+export function init(hooks: InputHooks): void {
+  window.addEventListener('keydown', e => {
+    const k = e.code;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(k)) {
+      e.preventDefault();
+    }
+    // 长按只对方向键生效，其余键忽略自动重复
+    if (e.repeat && !k.startsWith('Arrow')) return;
+    switch (k) {
+      case 'ArrowLeft':  pick(hooks, -1, 0); break;
+      case 'ArrowRight': pick(hooks, 1, 0); break;
+      case 'ArrowUp':    pick(hooks, 0, -1); break;
+      case 'ArrowDown':  pick(hooks, 0, 1); break;
+      case 'Tab':        tabZone(hooks); break;
+      case 'Space':
+      case 'Enter':      hooks.confirm(); break;
+      case 'KeyR':       hooks.restart(); break;
+    }
+  });
+}

@@ -1,9 +1,11 @@
 /* SUSHI CUT — 程序化场景组合（依赖 palette.js）
    卷、断面、案板、碟子、摆盘全部由代码按整数像素生成，
    配方 / 尺寸只改参数即可复用。 */
+import { mk, mulberry32 } from './palette.js';
+import { SPRITES } from './sprites.js';
 
 /* ============ 寿司卷（侧视条纹，配方决定夹心） ============ */
-function makiLog(fills, len = 48, h = 16, seed = 7){
+export function makiLog(fills, len = 48, h = 16, seed = 7){
   const rnd = mulberry32(seed);
   const rows = [];
   for(let y = 0; y < h; y++){
@@ -26,7 +28,7 @@ function makiLog(fills, len = 48, h = 16, seed = 7){
 }
 
 /* ============ 切片断面：外圈海苔 + 醋饭 + 夹心（F 为夹心占位符） ============ */
-const CUT_BASE = [
+export const CUT_BASE = [
 ".....KKKKKK.....",
 "...KKNNNNNNKK...",
 "..KNNNNNNNNNNK..",
@@ -44,7 +46,7 @@ const CUT_BASE = [
 "...KKNNNNNNKK...",
 ".....KKKKKK....."];
 
-function cutPiece(fills){
+export function cutPiece(fills){
   const grid = CUT_BASE.map(r => r.split(''));
   let ymin = 99, ymax = -1;
   grid.forEach((row,y) => row.forEach(c => { if(c==='F'){ ymin=Math.min(ymin,y); ymax=Math.max(ymax,y);} }));
@@ -57,7 +59,7 @@ function cutPiece(fills){
 }
 
 /* ============ 场景道具（程序化纹理） ============ */
-function board(w = 64, h = 20){
+export function board(w = 64, h = 20){
   const rnd = mulberry32(11);
   const rows = [];
   for(let y = 0; y < h; y++){
@@ -75,7 +77,7 @@ function board(w = 64, h = 20){
   return mk(rows);
 }
 
-function plate(w = 48, h = 20){
+export function plate(w = 48, h = 20){
   const rows = [];
   for(let y = 0; y < h; y++){
     let s = '';
@@ -94,7 +96,7 @@ function plate(w = 48, h = 20){
 }
 
 /* ============ 组合工具 ============ */
-const compose = (w,h,fn) => {
+export const compose = (w,h,fn) => {
   const rows = [];
   for(let y = 0; y < h; y++){
     let s = '';
@@ -104,7 +106,7 @@ const compose = (w,h,fn) => {
   return mk(rows);
 };
 
-const paste = (base, sp, ox, oy) => (x,y) => {
+export const paste = (base, sp, ox, oy) => (x,y) => {
   const lx = x-ox, ly = y-oy;
   if(lx >= 0 && ly >= 0 && lx < sp.w && ly < sp.h){
     const c = sp.rows[ly][lx];
@@ -113,12 +115,12 @@ const paste = (base, sp, ox, oy) => (x,y) => {
   return base(x,y);
 };
 
-const empty = () => '.';
+export const empty = () => '.';
 
 /* 整条卷按「从左到右逐刀」切割：刀口固定在等分点 1/pieces、2/pieces…处，
    cuts = 已切刀数（0 ≤ cuts ≤ pieces-1，5 刀 → 6 份）。
    gap = 切缝宽（逻辑像素），先切好的等分份留在左边，剩余右边一段未切。 */
-function sliceLog(base, cuts, gap, pieces = 6){
+export function sliceLog(base, cuts, gap, pieces = 6){
   const seg = base.w / pieces;
   const cutPos = Array.from({length: cuts}, (_, i) => Math.round(seg * (i + 1)));
   const out = [];
@@ -134,7 +136,7 @@ function sliceLog(base, cuts, gap, pieces = 6){
 }
 
 /* ============ 摆盘成品：上三下三 ============ */
-function plated(){
+export function plated(){
   const p = plate(64, 44);
   let f = paste(empty, p, 0, 0);
   const piece = cutPiece(['O','P']);
@@ -150,11 +152,11 @@ function plated(){
    纹理来自食材 sprite 本体：tileLayer 取 sprite 中部几行、跳过 K 描边列，
    横向循环平铺 —— 辨识度与 02 组一致，新食材零成本接入。
    fills 传食材 id（查 FILL_OF / SPRITES）或直接传调色板字母（退化为纯色）。 */
-const FILL_OF = { salmon:'O', tuna:'R', tamago:'Y', cucumber:'P', avocado:'A' };
+export const FILL_OF = { salmon:'O', tuna:'R', tamago:'Y', cucumber:'P', avocado:'A' };
 
 /* 用 sprite 内部纹理平铺矩形 [x0..x1]×[y0..y1]：横向周期 = 去边框宽度，
    纵向取 sprite 中部 band 行（不够高则循环）。返回合成层函数。 */
-function tileLayer(sp, x0, x1, y0, y1){
+export function tileLayer(sp, x0, x1, y0, y1){
   const iw = sp.w - 4;                             // 去掉左右各 2 列描边
   const bh = Math.min(y1 - y0 + 1, sp.h - 4);
   const top = Math.max(2, Math.round(sp.h/2 - bh/2));
@@ -168,7 +170,7 @@ function tileLayer(sp, x0, x1, y0, y1){
   };
 }
 
-function flatStages(fills, w = 48, h = 16){
+export function flatStages(fills, w = 48, h = 16){
   const n = fills.length;
   const th = n >= 3 ? 1 : 2;
   const build = upto => {          // 0=海苔 1=+醋饭 2+i=+第i种夹心（累积）
@@ -201,7 +203,7 @@ function flatStages(fills, w = 48, h = 16){
 }
 
 /* 把任意 sprite 摆到案板中央（案板 64×20） */
-function onBoard(sp){
+export function onBoard(sp){
   const b = board(64, 20);
   return compose(b.w, b.h,
     paste(paste(empty, b, 0, 0), sp, Math.round((b.w - sp.w)/2), Math.round((b.h - sp.h)/2)));
