@@ -14,6 +14,23 @@ canvas.height = H * SCALE;
 const ctx = canvas.getContext('2d')!;
 ctx.imageSmoothingEnabled = false;
 
+/* ---- 响应式：逻辑分辨率固定 256×176，只调 canvas 的 CSS 尺寸 ----
+   优先整数倍缩放（像素锐利，≥2x 才用）；空间不够时退化为等比分数缩放。
+   宽高两个方向都要满足：取「可用宽」与「可用高折算宽」的较小者。 */
+function fit(): void {
+  const doc = document.documentElement;
+  const hudH = (document.getElementById('hud')?.offsetHeight ?? 80) + 60;  // hud + 标题 + 间距
+  const maxW = doc.clientWidth - 24;
+  const maxH = doc.clientHeight - hudH;
+  const want = Math.min(maxW, Math.floor(maxH * W / H), W * SCALE);
+  const k = Math.floor(Math.max(1, want) / W);
+  const w = k >= 2 ? W * k : Math.min(Math.max(1, want), maxW);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = 'auto';
+}
+window.addEventListener('resize', fit);
+fit();
+
 let state: GameState = newState();
 let last = performance.now();
 let frames = 0;

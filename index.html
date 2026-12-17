@@ -17,7 +17,13 @@
   #prompt.err{color:var(--err)}
   #keys{font-size:11px;color:var(--dim)}
   #keys b{color:#a89f90;font-weight:600}
-  canvas{image-rendering:pixelated;border:1px solid var(--line);background:#1a1713}
+  canvas{image-rendering:pixelated;border:1px solid var(--line);background:#1a1713;max-width:100%}
+  /* 窄屏 / 矮屏：收紧留白与文字，画布尺寸由 main.ts 的 fit() 接管 */
+  @media (max-width:560px), (max-height:520px){
+    body{gap:8px;padding:8px}
+    h1{font-size:12px}
+    #keys{font-size:10px}
+  }
 </style>
 </head>
 <body>
