@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SUSHI CUT — 美术稿 v0.2（低饱和）</title>
+<style>
+  :root{--bg:#171512;--line:#2c2823;--fg:#c9c2b6;--dim:#6f6a60}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:13px/1.6 "Cascadia Mono",Consolas,"SFMono-Regular",Menlo,monospace;
+       transition:background .15s}
+  body.term{background:#000}
+  header{padding:18px 22px;border-bottom:1px solid var(--line)}
+  h1{margin:0;font-size:14px;font-weight:600;letter-spacing:.14em;color:#f2efe8}
+  .sub{color:var(--dim);font-size:11px;margin-top:3px}
+  .bar{display:flex;gap:6px;padding:10px 22px;border-bottom:1px solid var(--line);
+       align-items:center;flex-wrap:wrap}
+  .bar .lbl{color:var(--dim);font-size:11px;margin-right:4px}
+  button{font:inherit;font-size:12px;background:#1e1b17;color:#b5afa3;border:1px solid #3a352e;
+         padding:5px 12px;cursor:pointer;letter-spacing:.06em}
+  button:hover{border-color:#6b6459;color:#ecebe6}
+  button[aria-pressed="true"]{background:#e4e1db;color:#171512;border-color:#e4e1db}
+  main{padding:22px;max-width:1180px}
+  .grp{margin:0 0 32px}
+  .grp>h2{font-size:11px;font-weight:600;color:var(--dim);letter-spacing:.16em;
+          text-transform:uppercase;margin:0 0 3px}
+  .grp>.note{color:#565046;font-size:11px;margin:0 0 12px}
+  .row{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-end}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:7px}
+  .frame{background:#171512;border:1px solid var(--line);padding:6px;display:inline-block;
+         min-height:20px}
+  .cap{font-size:11px;color:#7a7367;text-align:center;line-height:1.35}
+  .cap b{color:#c9c2b6;font-weight:600}
+  canvas{image-rendering:pixelated;display:block}
+  pre.ansi{margin:0;font-family:inherit;font-size:10px;line-height:10px;letter-spacing:-.5px}
+  .foot{color:#46413a;font-size:11px;padding:0 22px 40px}
+</style>
+</head>
+<body>
+<header>
+  <h1>SUSHI CUT / 美术稿 v0.2</h1>
+  <div class="sub">低饱和调色板 · 数据在 art/*.js，本页只是查看器 · 双击即开（file:// 可用）</div>
+</header>
+<div class="bar">
+  <span class="lbl">渲染</span>
+  <button id="bPixel" aria-pressed="true">像素</button>
+  <button id="bTerm"  aria-pressed="false">终端</button>
+  <span class="lbl" style="margin-left:16px">缩放</span>
+  <button data-s="4">4×</button>
+  <button data-s="6" aria-pressed="true">6×</button>
+  <button data-s="8">8×</button>
+</div>
+<main id="app"></main>
+<div class="foot">sprite 为逻辑像素（食材 16×16 / 卷 48×16）· 调色板定义于 art/palette.js · 无抗锯齿</div>
+<script src="palette.js"></script>
+<script src="sprites.js"></script>
+<script src="scenes.js"></script>
+<script>
+/* ============ 展示分组 ============ */
+const ING_NAME = { salmon:'三文鱼', tuna:'金枪鱼', cucumber:'黄瓜', avocado:'牛油果', tamago:'玉子烧' };
+/* 一套配方 → 铺料各阶段 + 卷成条，全部动态生成 */
+function flatItems(fills, name){
+  const stages = flatStages(fills);
+  const items = [
+    { sp: onBoard(stages[0]), cap:['铺海苔','nori'] },
+    { sp: onBoard(stages[1]), cap:['铺醋饭','rice'] },
+  ];
+  fills.forEach((id, i) => items.push({ sp: onBoard(stages[i+2]), cap:['铺' + ING_NAME[id], id] }));
+  items.push({ sp: onBoard(makiLog(fills.map(id => FILL_OF[id]))), cap:['卷成条 · ' + name, 'rolled'] });
+  return items;
+}
+const GROUPS = [
+  { title:'00 · 调色板', note:'全部颜色的唯一来源。低饱和版本 —— 不满意只改 art/palette.js，全站生效',
+    items: Object.entries(PAL).map(([k,v]) => ({
+      swatch: v, cap:[`${k}`, v]
+    }))},
+  { title:'01 · 场景道具', note:'案板 64×20 / 碟子 48×20 / 柳刃 32×12 —— 纹理由代码按整数像素生成',
+    items:[
+      { sp: board(),     cap:['案板','Cutting Board'] },
+      { sp: plate(),     cap:['碟子','Plate'] },
+      { sp: SPRITES.knife, cap:['柳刃','Yanagiba'] },
+    ]},
+  { title:'02 · 食材', note:'统一 16×16。低饱和下单靠「形状 + 明度 + 单一色相」区分',
+    items:[
+      { sp:SPRITES.rice,     cap:['醋饭','Rice'] },
+      { sp:SPRITES.salmon,   cap:['三文鱼','Salmon'] },
+      { sp:SPRITES.tuna,     cap:['金枪鱼','Tuna'] },
+      { sp:SPRITES.cucumber, cap:['黄瓜','Cucumber'] },
+      { sp:SPRITES.avocado,  cap:['牛油果','Avocado'] },
+      { sp:SPRITES.tamago,   cap:['玉子烧','Tamago'] },
+      { sp:SPRITES.nori,     cap:['海苔','Nori'] },
+    ]},
+  { title:'03 · 铺料过程', note:'配方数组驱动：海苔 → 醋饭 → 按顺序铺夹心 → 卷成条。纹理直接从食材 sprite 采样平铺（保留辨识度），夹心条位置与卷的条纹逐条对位；换配方只改数组，零新增素材。M2 里「铺」是逐层落下、「卷」是卷起动画',
+    items: flatItems(['salmon','cucumber'], '三文鱼黄瓜卷')
+           .concat(flatItems(['tamago','avocado','salmon'], '豪华卷')) },
+  { title:'04 · 卷好的寿司', note:'48×16 侧视：海苔包边 + 醋饭 + 夹心条纹。条纹数量 = 配方材料数，同样由配方数组动态生成',
+    items:[
+      { sp: makiLog(['R']),                     cap:['铁火卷','Tuna Roll'] },
+      { sp: makiLog(['O','P']),                 cap:['三文鱼黄瓜卷','Salmon Cucumber'] },
+      { sp: makiLog(['Y','A','O'], 48, 16, 21), cap:['豪华卷','Deluxe'] },
+    ]},
+  { title:'05 · 切割过程', note:'从左到右逐刀，刀口固定在等分点 1/6、2/6…处：先切好的份留在左边，右边是未切的剩余段',
+    items:[
+      { sp: sliceLog(makiLog(['O','P']), 0, 0), cap:['未切','0 cut'] },
+      { sp: sliceLog(makiLog(['O','P']), 1, 1), cap:['切 1 刀','1 cut'] },
+      { sp: sliceLog(makiLog(['O','P']), 2, 1), cap:['切 2 刀','2 cuts'] },
+      { sp: sliceLog(makiLog(['O','P']), 3, 1), cap:['切 3 刀','3 cuts'] },
+      { sp: sliceLog(makiLog(['O','P']), 5, 2), cap:['切 5 刀 · 6 份','5 cuts'] },
+    ]},
+  { title:'06 · 切片断面', note:'16×16。玩家看得最多的图，值得多打磨几版。夹心同样由配方数组动态填充',
+    items:[
+      { sp: cutPiece(['R']),         cap:['铁火','Tuna'] },
+      { sp: cutPiece(['O','P']),     cap:['三文鱼黄瓜','Salmon Cuke'] },
+      { sp: cutPiece(['Y','A','O']), cap:['豪华','Deluxe'] },
+    ]},
+  { title:'07 · 摆盘成品', note:'上三下三。碟子 64×44，六个断面等距排布',
+    items:[
+      { sp: plated(), cap:['成品摆盘','Plated'] },
+    ]},
+];
+
+/* ============ 渲染器 ============ */
+function drawCanvas(sp, scale){
+  const c = document.createElement('canvas');
+  c.width = sp.w * scale; c.height = sp.h * scale;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  for(let y = 0; y < sp.h; y++)
+    for(let x = 0; x < sp.w; x++){
+      const col = PAL[sp.rows[y][x]];
+      if(!col) continue;
+      g.fillStyle = col;
+      g.fillRect(x*scale, y*scale, scale, scale);
+    }
+  return c;
+}
+/* 终端渲染：▀ 上半块 = 上像素色，背景 = 下像素色（PowerShell 同款思路） */
+function drawTerm(sp){
+  let out = '';
+  for(let y = 0; y < sp.h; y += 2){
+    let line = '';
+    for(let x = 0; x < sp.w; x++){
+      const t = PAL[sp.rows[y][x]] || TRANSPARENT;
+      const b = (y+1 < sp.h) ? (PAL[sp.rows[y+1][x]] || TRANSPARENT) : TRANSPARENT;
+      line += `<span style="color:${t};background:${b}">▀</span>`;
+    }
+    out += line + '\n';
+  }
+  return `<pre class="ansi">${out}</pre>`;
+}
+function drawSwatch(hex, scale){
+  const c = document.createElement('canvas');
+  c.width = 6*scale; c.height = 4*scale;
+  const g = c.getContext('2d');
+  g.fillStyle = hex;
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
+/* ============ 页面编排 ============ */
+let MODE = 'pixel', SCALE = 6;
+function build(){
+  const app = document.getElementById('app');
+  app.innerHTML = '';
+  GROUPS.forEach(g => {
+    const sec = document.createElement('section');
+    sec.className = 'grp';
+    sec.innerHTML = `<h2>${g.title}</h2><p class="note">${g.note}</p>`;
+    const row = document.createElement('div');
+    row.className = 'row';
+    g.items.forEach(it => {
+      const cell = document.createElement('div'); cell.className = 'cell';
+      const frame = document.createElement('div'); frame.className = 'frame';
+      const cap = document.createElement('div'); cap.className = 'cap';
+      cap.innerHTML = `<b>${it.cap[0]}</b><br>${it.cap[1]}`;
+      cell.append(frame, cap);
+      row.appendChild(cell);
+      it.frame = frame;
+    });
+    sec.appendChild(row);
+    app.appendChild(sec);
+  });
+  paint();
+}
+function paint(){
+  GROUPS.forEach(g => g.items.forEach(it => {
+    it.frame.innerHTML = '';
+    if(MODE === 'pixel'){
+      it.frame.appendChild(it.swatch ? drawSwatch(it.swatch, SCALE) : drawCanvas(it.sp, SCALE));
+    } else {
+      it.frame.innerHTML = it.swatch
+        ? `<pre class="ansi" style="color:${it.swatch}">████████</pre>`
+        : drawTerm(it.sp);
+    }
+  }));
+  document.body.classList.toggle('term', MODE === 'term');
+}
+document.getElementById('bPixel').onclick = e => {
+  MODE = 'pixel';
+  e.target.setAttribute('aria-pressed','true');
+  document.getElementById('bTerm').setAttribute('aria-pressed','false');
+  paint();
+};
+document.getElementById('bTerm').onclick = e => {
+  MODE = 'term';
+  e.target.setAttribute('aria-pressed','true');
+  document.getElementById('bPixel').setAttribute('aria-pressed','false');
+  paint();
+};
+document.querySelectorAll('[data-s]').forEach(b => {
+  b.onclick = () => {
+    SCALE = +b.dataset.s;
+    document.querySelectorAll('[data-s]').forEach(x =>
+      x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    paint();
+  };
+});
+build();
+</script>
+</body>
+</html>
