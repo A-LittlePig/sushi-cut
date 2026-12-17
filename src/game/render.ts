@@ -4,7 +4,7 @@
 import { PAL, mk, mulberry32 } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF, shopBack, customer } from '../../art/scenes.js';
-import { RACK, contentFills, orderMurmur, type Order } from '../data/recipes.js';
+import { RACK, contentFills, orderMurmur, ING_NAME, type Order } from '../data/recipes.js';
 import type { GameState } from './state.js';
 
 export interface Sprite { w: number; h: number; rows: string[] }
@@ -35,8 +35,7 @@ const BACK = shopBack(W, H) as Sprite;                        // 三区店面背
 const CUSTOMERS = Array.from({ length: 6 }, (_, i) => customer(i) as Sprite);
 const BOARD = board(64, 20);
 const PLATE = plate(64, 44);
-const ORDER_TAG = orderTag(78, 46) as Sprite;   // 订单挂签（78×46，顾客区墙面）
-const TAG_X = 6, TAG_Y = 4;
+const TAG_X = 6, TAG_Y = 4;                    // 订单卡（挂签宽度 78，顶部 y=4）
 const CUSTOMER_X = 186, CUSTOMER_Y = 30;        // 顾客 20×20（柜台后）
 const EMPTY_LOG = mk(Array.from({ length: 16 }, () => '.'.repeat(48)));
 
@@ -193,6 +192,35 @@ function shakeOff(s: GameState, id: string): number {
   return Math.sin(now * 0.05) * 1.5;
 }
 
+/* ---- 订单卡：高度随菜品数增长，上限到餐桌底（y=52）；超高时翻页（+/− 键） ---- */
+const TAG_W = 78;
+const TAG_MAX_H = 106;       // TAG_Y + TAG_MAX_H = 110：盖住整张餐桌，到食材架上方为止
+const CONTENT_TOP = 12;      // 红章线下的纸面起点（挂签内局部 y）
+const ITEM_BLOCK = 27;       // 一道菜：粗体菜名 6 + 食材行 5 + 材料像素画 16
+const ITEM_GAP = 2;          // 菜与菜之间距
+const MURMUR_RESERVE = 9;    // 底部碎碎念区 + 木框
+const tagCache = new Map<number, Sprite>();
+
+let cardOrderId = '';
+let cardPage = 0;
+let cardPages = 1;
+
+/** 翻页：+/− 键调用；无多页或越界时静默钳制 */
+export function flipCardPage(dir: number): void {
+  if (cardPages <= 1) return;
+  cardPage = Math.max(0, Math.min(cardPages - 1, cardPage + dir));
+}
+
+/* 像素三角形翻页箭头（dir=1 ▶ / dir=-1 ◀，3×5 逻辑像素） */
+function blitArrow(ctx: CanvasRenderingContext2D, x: number, y: number, dir: 1 | -1): void {
+  ctx.fillStyle = PAL.K;
+  for (let r = 0; r < 5; r++) {
+    const len = 3 - Math.abs(r - 2);
+    const x0 = dir > 0 ? x : x + 3 - len;
+    ctx.fillRect(x0 * SCALE, (y + r) * SCALE, len * SCALE, SCALE);
+  }
+}
+
 /* 订单碎碎念：换单时按订单 id 派生种子随机选一条（同单内每帧稳定） */
 let murmurOrderId = '';
 let murmurText = '';
@@ -206,34 +234,67 @@ function murmurFor(order: Order): string {
   return murmurText;
 }
 
-/** 订单挂签：粗体单名（配方名/自由订单）→ 所需材料像素画 → 顾客碎碎念 */
+/** 订单卡：每道菜 = 粗体菜名 + 材料像素画；碎碎念钉在纸面底部写单线上 */
 function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
-  blit(ctx, ORDER_TAG, TAG_X, TAG_Y);
-  const cx = (TAG_X + ORDER_TAG.w / 2) * SCALE;
+  const items = s.order.items;
+  if (s.order.id !== cardOrderId) { cardOrderId = s.order.id; cardPage = 0; }
+
+  // 高度：装得下就随内容增长；装不下封顶并分页
+  const avail = TAG_MAX_H - CONTENT_TOP - MURMUR_RESERVE;
+  const perPage = Math.max(1, Math.floor((avail + ITEM_GAP) / (ITEM_BLOCK + ITEM_GAP)));
+  const pages = Math.max(1, Math.ceil(items.length / perPage));
+  const naturalH = CONTENT_TOP + items.length * ITEM_BLOCK + (items.length - 1) * ITEM_GAP + MURMUR_RESERVE;
+  const h = pages > 1 ? TAG_MAX_H : Math.min(TAG_MAX_H, naturalH);
+  cardPages = pages;
+  cardPage = Math.min(cardPage, pages - 1);
+
+  let tag = tagCache.get(h);
+  if (!tag) { tag = orderTag(TAG_W, h) as Sprite; tagCache.set(h, tag); }
+  blit(ctx, tag, TAG_X, TAG_Y);
+
+  const cx = (TAG_X + TAG_W / 2) * SCALE;
   const FONT = '"Noto Sans SC", "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
 
-  // 单名（粗体，压在纸面红章线下方）
-  ctx.fillStyle = PAL.K;
-  ctx.font = `bold ${6 * SCALE}px ${FONT}`;
-  ctx.fillText(s.order.name, cx, (TAG_Y + 12) * SCALE);
-
-  // 所需材料：备足的淡化
-  const fills = s.order.fills;
-  const total = fills.length * 16 + (fills.length - 1) * 8;
-  const x0 = TAG_X + Math.round((ORDER_TAG.w - total) / 2);
+  // 当前页的菜：粗体菜名 → 食材清单 → 材料像素画（备足的淡化）
   const counts: Record<string, number> = {};
   for (const id of contentFills(s.layers)) counts[id] = (counts[id] ?? 0) + 1;
-  fills.forEach((id, i) => {
-    const need = fills.filter(f => f === id).length;
-    const ok = (counts[id] ?? 0) >= need;
-    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 19, 1, ok ? 0.35 : 1);
-  });
+  const lo = cardPage * perPage;
+  let cur = CONTENT_TOP;
+  for (const item of s.order.items.slice(lo, lo + perPage)) {
+    ctx.fillStyle = PAL.K;
+    ctx.font = `bold ${6 * SCALE}px ${FONT}`;
+    ctx.fillText(item.name, cx, (TAG_Y + cur) * SCALE);
+    cur += 6;
 
-  // 顾客碎碎念：写在纸面底部的写单线上，超宽时逐级缩小字号
+    // 食材行：「食材：黄瓜 + 玉子烧」，超宽时逐级缩小字号
+    const spec = `食材：${item.fills.map(f => ING_NAME[f] ?? f).join(' + ')}`;
+    const specMaxW = (TAG_W - 8) * SCALE;
+    let sf = 5 * SCALE;
+    ctx.fillStyle = PAL.D;
+    ctx.font = `${sf}px ${FONT}`;
+    while (ctx.measureText(spec).width > specMaxW && sf > 8) {
+      sf -= 1;
+      ctx.font = `${sf}px ${FONT}`;
+    }
+    ctx.fillText(spec, cx, (TAG_Y + cur) * SCALE);
+    cur += 5;
+
+    const fills = item.fills;
+    const total = fills.length * 16 + (fills.length - 1) * 8;
+    const x0 = TAG_X + Math.round((TAG_W - total) / 2);
+    fills.forEach((id, i) => {
+      const need = fills.filter(f => f === id).length;
+      const ok = (counts[id] ?? 0) >= need;
+      blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + cur, 1, ok ? 0.35 : 1);
+    });
+    cur += 16 + ITEM_GAP;
+  }
+
+  // 碎碎念：写在纸面底部的写单线上，超宽时逐级缩小字号（两侧给翻页箭头留位）
   const text = murmurFor(s.order);
-  const maxW = (ORDER_TAG.w - 8) * SCALE;
+  const maxW = (TAG_W - 24) * SCALE;
   let fs = 5 * SCALE;
   ctx.fillStyle = PAL.g;
   ctx.font = `${fs}px ${FONT}`;
@@ -241,7 +302,11 @@ function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
     fs -= 1;
     ctx.font = `${fs}px ${FONT}`;
   }
-  ctx.fillText(text, cx, (TAG_Y + 36) * SCALE);
+  ctx.fillText(text, cx, (TAG_Y + h - 9) * SCALE);
+
+  // 翻页箭头：右下角提示可看下一页，左下角提示可返回上一页
+  if (cardPage < pages - 1) blitArrow(ctx, TAG_X + TAG_W - 11, TAG_Y + h - 9, 1);
+  if (cardPage > 0) blitArrow(ctx, TAG_X + 8, TAG_Y + h - 9, -1);
 }
 
 /* 顾客：按订单 id 选配色变体，换单时淡入 + 轻微呼吸浮动 */

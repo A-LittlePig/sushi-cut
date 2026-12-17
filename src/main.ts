@@ -1,12 +1,12 @@
 /* 入口：canvas 主循环 + HUD DOM 更新 + 输入接线 */
 
-import { SCALE, W, H, CUT_TOTAL, draw, setFocusProvider, resetView } from './game/render.js';
+import { SCALE, W, H, CUT_TOTAL, draw, setFocusProvider, resetView, flipCardPage } from './game/render.js';
 import { newState, type GameState } from './game/state.js';
 import * as fsm from './game/fsm.js';
 import { init as initInput } from './game/input.js';
 import { update as updateAnims, clear as clearAnims, debug as animDebug } from './game/anim.js';
 import { view } from './game/render.js';
-import { ING_NAME, contentFills, judgeOrder } from './data/recipes.js';
+import { ING_NAME, contentFills, judgeOrder, orderTitle } from './data/recipes.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 canvas.width = W * SCALE;
@@ -52,6 +52,7 @@ initInput({
     else fsm.confirm(state);
   },
   restart: reset,
+  flipCard: dir => flipCardPage(dir),
 });
 
 const promptEl = document.getElementById('prompt')!;
@@ -64,7 +65,7 @@ function promptText(s: GameState): string {
       const j = judgeOrder(s.order, contentFills(s.layers));
       const miss = Object.entries(j.missingIds)
         .map(([id, n]) => `${ING_NAME[id]}×${n}`).join('、');
-      if (miss) return `订单「${s.order.name}」还差：${miss}`;
+      if (miss) return `订单「${orderTitle(s.order)}」还差：${miss}`;
       if (j.extra > 0) return `夹心够了，但多了 ${j.extra} 份 —— 照样能卷，出餐会打折`;
       return '料齐了 —— 选中案板按空格卷起来';
     }
@@ -76,7 +77,7 @@ function promptText(s: GameState): string {
       const r = s.result!;
       const need = r.matched + r.missing;
       return r.perfect
-        ? `完美匹配「${s.order.name}」！+¥${r.money} —— 空格接下一单`
+        ? `完美匹配「${orderTitle(s.order)}」！+¥${r.money} —— 空格接下一单`
         : `出餐：夹心 ${r.matched}/${need}，多余 ${r.extra} 份 —— ¥${r.money} —— 空格接下一单`;
     }
   }

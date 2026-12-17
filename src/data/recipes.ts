@@ -6,12 +6,23 @@ export interface RecipeDef {
   fills: string[];
 }
 
-/** M0 配方：三文鱼黄瓜卷（订单来源之一） */
+/** M0 配方：三文鱼黄瓜卷 */
 export const M0_RECIPE: RecipeDef = {
   id: 'salmon-cuke',
   name: '三文鱼黄瓜卷',
   fills: ['salmon', 'cucumber'],
 };
+
+/** 经典配方列表：夹心池内可做的知名寿司卷（订单按此随机抽取） */
+export const RECIPES: RecipeDef[] = [
+  M0_RECIPE,                                                       // 三文鱼黄瓜卷
+  { id: 'tekka',          name: '铁火卷',                 fills: ['tuna'] },
+  { id: 'kappa',          name: '河童卷',                 fills: ['cucumber'] },
+  { id: 'tamago-roll',    name: '玉子烧卷',               fills: ['tamago'] },
+  { id: 'salmon-avo',     name: '三文鱼牛油果卷',         fills: ['salmon', 'avocado'] },
+  { id: 'tuna-cuke',      name: '金枪鱼黄瓜卷',           fills: ['tuna', 'cucumber'] },
+  { id: 'salmon-avo-cuke', name: '三文鱼牛油果黄瓜卷',    fills: ['salmon', 'avocado', 'cucumber'] },
+];
 
 /** 结构性材料：卷成型必须有，但不参与夹心计价 */
 export const BASE_REQUIRED: string[] = ['nori', 'rice'];
@@ -29,21 +40,39 @@ export const MAX_FILLS = 6;
 export const BASE_PRICE = 1000;
 export const EXTRA_PENALTY = 150;
 
+/** 单道菜品：配方菜（有名）或自由搭配（'自由订单'） */
+export interface OrderItem {
+  name: string;
+  /** 该菜品要求的夹心（多重集合，不重复） */
+  fills: string[];
+}
+
 export interface Order {
   id: string;
-  name: string;
-  /** 要求的夹心（多重集合，M0 内不重复） */
-  fills: string[];
+  /** 顾客点的菜品（当前每单 1 道；结构上已支持一名顾客点多种） */
+  items: OrderItem[];
+}
+
+/** 订单标题：多道菜时用「、」连接 */
+export function orderTitle(order: Order): string {
+  return order.items.map(i => i.name).join('、');
+}
+
+/** 订单的全部夹心（判分 / 碎碎念用） */
+function orderFills(order: Order): string[] {
+  return order.items.flatMap(i => i.fills);
 }
 
 /** 配方单 / 随机单同构：判分只认 Order，不关心来源 */
 export function genOrder(): Order {
-  if (Math.random() < 0.5) {
-    return { id: M0_RECIPE.id, name: M0_RECIPE.name, fills: [...M0_RECIPE.fills] };
+  // 70% 抽配方（等概率），30% 自由点单
+  if (Math.random() < 0.7) {
+    const r = RECIPES[Math.floor(Math.random() * RECIPES.length)];
+    return { id: r.id, items: [{ name: r.name, fills: [...r.fills] }] };
   }
   const pool = [...FILL_POOL].sort(() => Math.random() - 0.5);
   const picks = pool.slice(0, 1 + Math.floor(Math.random() * 3));
-  return { id: `rand-${Date.now() % 100000}`, name: '自由订单', fills: picks };
+  return { id: `rand-${Date.now() % 100000}`, items: [{ name: '自由订单', fills: picks }] };
 }
 
 /** 实际铺层 → 参与计价/成卷外观的夹心序列（结构性材料不计入，重复铺也不计入） */
@@ -66,8 +95,9 @@ export interface Judge {
 
 /** 夹心多重集合比对：全对 = 全额；否则按匹配率折价，每份多余再扣 */
 export function judgeOrder(order: Order, contents: string[]): Judge {
+  const fills = orderFills(order);
   const need: Record<string, number> = {};
-  order.fills.forEach(f => { need[f] = (need[f] ?? 0) + 1; });
+  fills.forEach(f => { need[f] = (need[f] ?? 0) + 1; });
   const got: Record<string, number> = {};
   contents.forEach(f => { got[f] = (got[f] ?? 0) + 1; });
 
@@ -79,7 +109,7 @@ export function judgeOrder(order: Order, contents: string[]): Judge {
     matched += Math.min(n, h);
     if (n > h) missingIds[id] = n - h;
   }
-  const required = order.fills.length;
+  const required = fills.length;
   const extra = contents.length - matched;
   const perfect = matched === required && extra === 0;
   const money = perfect
@@ -115,8 +145,9 @@ const MURMURS: string[] = [
 /** 按订单生成一条碎碎念；rnd 注入以便同一订单结果稳定 */
 export function orderMurmur(order: Order, rnd: () => number): string {
   const tpl = MURMURS[Math.floor(rnd() * MURMURS.length) % MURMURS.length];
-  const names = order.fills.map(f => ING_NAME[f] ?? f);
-  const spare = FILL_POOL.filter(f => !order.fills.includes(f));
+  const fills = orderFills(order);
+  const names = fills.map(f => ING_NAME[f] ?? f);
+  const spare = FILL_POOL.filter(f => !fills.includes(f));
   const second = names[1]
     ?? ING_NAME[spare[Math.floor(rnd() * spare.length)] ?? 'tamago']
     ?? '玉子烧';

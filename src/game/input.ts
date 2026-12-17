@@ -14,6 +14,8 @@ export interface InputHooks {
   setFocus(id: string): void;
   confirm(): void;
   restart(): void;
+  /** 订单卡翻页（+/− 键）：dir=1 下一页，-1 上一页 */
+  flipCard(dir: number): void;
 }
 
 function center(f: Focusable): { x: number; y: number } {
@@ -75,6 +77,10 @@ export function init(hooks: InputHooks): void {
       case 'Space':
       case 'Enter':      hooks.confirm(); break;
       case 'KeyR':       hooks.restart(); break;
+      case 'Equal':
+      case 'NumpadAdd':      hooks.flipCard(1); break;
+      case 'Minus':
+      case 'NumpadSubtract': hooks.flipCard(-1); break;
     }
   });
 }
