@@ -1,4 +1,6 @@
-/* 键盘输入：方向键空间导航焦点，Tab 换区域，空格/Enter 确认，R 重来 */
+/* 键盘输入：方向键/WASD 空间导航焦点，Tab 换区域，空格/Enter 确认，R 重来 */
+
+const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'] as const;
 
 import type { Rect } from './render.js';
 
@@ -55,16 +57,20 @@ function tabZone(hooks: InputHooks): void {
 export function init(hooks: InputHooks): void {
   window.addEventListener('keydown', e => {
     const k = e.code;
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(k)) {
+    if ([...NAV_KEYS, 'Space', 'Tab'].includes(k)) {
       e.preventDefault();
     }
-    // 长按只对方向键生效，其余键忽略自动重复
-    if (e.repeat && !k.startsWith('Arrow')) return;
+    // 长按只对导航键生效，其余键忽略自动重复
+    if (e.repeat && !NAV_KEYS.includes(k as any)) return;
     switch (k) {
-      case 'ArrowLeft':  pick(hooks, -1, 0); break;
-      case 'ArrowRight': pick(hooks, 1, 0); break;
-      case 'ArrowUp':    pick(hooks, 0, -1); break;
-      case 'ArrowDown':  pick(hooks, 0, 1); break;
+      case 'ArrowLeft':
+      case 'KeyA':       pick(hooks, -1, 0); break;
+      case 'ArrowRight':
+      case 'KeyD':       pick(hooks, 1, 0); break;
+      case 'ArrowUp':
+      case 'KeyW':       pick(hooks, 0, -1); break;
+      case 'ArrowDown':
+      case 'KeyS':       pick(hooks, 0, 1); break;
       case 'Tab':        tabZone(hooks); break;
       case 'Space':
       case 'Enter':      hooks.confirm(); break;
