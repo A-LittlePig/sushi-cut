@@ -3,7 +3,8 @@
 import { SCALE, W, H, CUT_TOTAL, draw, setFocusProvider, resetView, flipCardPage } from './game/render.js';
 import { newState, type GameState } from './game/state.js';
 import * as fsm from './game/fsm.js';
-import { init as initInput } from './game/input.js';
+import { init as initInput, type InputHooks } from './game/input.js';
+import { init as initPointer } from './game/pointer.js';
 import { update as updateAnims, clear as clearAnims, debug as animDebug } from './game/anim.js';
 import { view } from './game/render.js';
 import { ING_NAME, contentFills, judgeOrder, orderTitle } from './data/recipes.js';
@@ -43,7 +44,8 @@ function reset(): void {
 
 setFocusProvider(() => fsm.focusables(state).find(f => f.id === state.focus));
 
-initInput({
+/* 键盘与指针共用同一套 hooks：两种输入源只表达「意图」，游戏逻辑不感知输入设备 */
+const hooks: InputHooks = {
   focusables: () => fsm.focusables(state),
   focus: () => state.focus,
   setFocus: id => { state.focus = id; },
@@ -53,7 +55,9 @@ initInput({
   },
   restart: reset,
   flipCard: dir => flipCardPage(dir),
-});
+};
+initInput(hooks);
+initPointer(hooks, canvas);
 
 const promptEl = document.getElementById('prompt')!;
 
