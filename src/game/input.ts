@@ -6,6 +6,8 @@ import type { Rect } from './render.js';
 
 export interface Focusable extends Rect {
   zone: string;
+  /** 指针命中的扩展区域（缺省用矩形本身）；仅放大点击判定，不影响焦点框与键盘导航 */
+  hit?: { x: number; y: number; w: number; h: number };
 }
 
 export interface InputHooks {

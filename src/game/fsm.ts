@@ -24,7 +24,11 @@ export function focusables(s: GameState): Focusable[] {
       return list;
     }
     case 'cutting':
-      return [{ id: 'knife', zone: 'knife', x: view.knifeX, y: view.knifeY, w: 32, h: 12 }];
+      // 刀小且会移动，指针命中放宽到整个案板+卷体区域（点哪儿都是下刀）
+      return [{
+        id: 'knife', zone: 'knife', x: view.knifeX, y: view.knifeY, w: 32, h: 12,
+        hit: { x: BOARD_X, y: KNIFE_Y - 2, w: 64, h: 36 },
+      }];
     case 'ready':
       return [{ id: 'serve', zone: 'serve', x: SERVE_X - 4, y: SERVE_Y - 4, w: 24, h: 16 }];
     case 'done':

@@ -13,10 +13,12 @@ export function init(hooks: InputHooks, canvas: HTMLCanvasElement): void {
     return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
   }
 
-  /** 命中检测：焦点矩形本来就是逻辑坐标，直接复用 */
+  /** 命中检测：优先用元素的扩展命中区域（hit），否则用焦点矩形本身 */
   function hitTest(x: number, y: number): string | null {
-    for (const f of hooks.focusables())
-      if (x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h) return f.id;
+    for (const f of hooks.focusables()) {
+      const r = f.hit ?? f;
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return f.id;
+    }
     return null;
   }
 
