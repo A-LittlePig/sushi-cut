@@ -1,6 +1,6 @@
 /* 渲染层：把 art/ 的 sprite 画上 canvas，并持有动画中间量 view */
 
-import { PAL } from '../../art/palette.js';
+import { PAL, mk } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
 import { board, plate, makiLog, flatStages, sliceLog, cutPiece, FILL_OF } from '../../art/scenes.js';
 import { M0_RECIPE, SLOTS } from '../data/recipes.js';
@@ -23,7 +23,7 @@ export const SLOT_POS = SLOTS.map((_, i) => {
   return { x: x0 + i * (16 + SLOT_GAP), y: 8 };
 });
 export const BOARD_X = 96, BOARD_Y = 56;      // 案板 64×20
-export const LOG_X = 100, LOG_Y = 58;         // 卷/铺层 48×16
+export const LOG_X = 104, LOG_Y = 58;         // 卷/铺层 48×16（案板中心 x=128）
 export const KNIFE_Y = 46;                    // 柳刃 32×12
 export const PLATE_X = 96, PLATE_Y = 118;     // 碟子 64×44
 
@@ -31,6 +31,15 @@ export const PLATE_X = 96, PLATE_Y = 118;     // 碟子 64×44
 const BOARD = board(64, 20);
 const PLATE = plate(64, 44);
 export const STAGES: Sprite[] = flatStages(M0_RECIPE.fills);
+/* 每层差分：STAGES[i] 相对 STAGES[i-1] 新增的像素。
+   铺料动画只让差分层下落，已铺好的部分保持静止。 */
+export const DELTAS: Sprite[] = STAGES.map((st, i) => {
+  if (i === 0) return st;
+  const prev = STAGES[i - 1];
+  const rows = st.rows.map((row, y) =>
+    row.split('').map((c, x) => (c !== prev.rows[y][x] ? c : '.')).join(''));
+  return mk(rows);
+});
 const LOG: Sprite = makiLog(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
 const PIECE: Sprite = cutPiece(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
 
@@ -133,8 +142,8 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
   blit(ctx, BOARD, BOARD_X, BOARD_Y);
 
   if (s.phase === 'laying') {
-    if (view.laySprite) blit(ctx, view.laySprite, LOG_X, LOG_Y + view.layY);
-    else if (s.laid > 0) blit(ctx, STAGES[s.laid - 1], LOG_X, LOG_Y);
+    if (s.laid > 0) blit(ctx, STAGES[s.laid - 1], LOG_X, LOG_Y);   // 已铺层静止
+    if (view.laySprite) blit(ctx, view.laySprite, LOG_X, LOG_Y + view.layY); // 只有新层下落
   } else if (s.phase === 'rolling') {
     const k = view.rollK;
     if (k < 0.5) {
