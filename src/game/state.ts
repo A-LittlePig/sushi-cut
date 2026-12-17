@@ -1,11 +1,17 @@
 /* 游戏状态（纯数据，不含视觉；动画中间量在 render.ts 的 view 里） */
 
-export type Phase = 'laying' | 'rolling' | 'cutting' | 'plating' | 'done';
+import { genOrder, type Judge, type Order } from '../data/recipes.js';
+
+export type Phase = 'laying' | 'rolling' | 'cutting' | 'plating' | 'ready' | 'done';
 
 export interface GameState {
   phase: Phase;
-  /** 已完成的铺层数：0=空案板，1=海苔，2=醋饭，3+=夹心 */
-  laid: number;
+  /** 实际铺上的层（任意顺序、可重复、可铺错）：'nori'/'rice'/夹心 id */
+  layers: string[];
+  /** 本单目标（配方单或随机单，同构） */
+  order: Order;
+  /** 出餐后的结算（ready→done 时写入） */
+  result: Judge | null;
   /** 已切刀数 0..5 */
   cuts: number;
   /** 当前焦点元素 id */
@@ -22,7 +28,9 @@ export interface GameState {
 export function newState(): GameState {
   return {
     phase: 'laying',
-    laid: 0,
+    layers: [],
+    order: genOrder(),
+    result: null,
     cuts: 0,
     focus: 'nori',
     busy: false,

@@ -16,9 +16,11 @@ export function makiLog(fills, len = 48, h = 16, seed = 7){
       if(y === 1 || y === h-2){ s += 'N'; continue; }
       if(y === 2 || y === h-3){ s += 'n'; continue; }
       let c = rnd() < 0.07 ? 'w' : 'W';           // 醋饭颗粒
-      const off = (i, n) => (i - (n-1)/2) * 3;
+      /* 夹心条固定 2px，自下而上叠放（9-10 / 7-8 / 5-6，均落在米饭区内）：
+         超过 3 条后回卷到第一条的位置，后铺的覆盖先铺的 —— 与 flatLayers 一致 */
       fills.forEach((f, i) => {
-        if(Math.abs(y - (h/2 + off(i, fills.length))) <= 0.5) c = f;
+        const top = 9 - (i % 3) * 2;
+        if(y === top || y === top + 1) c = f;
       });
       s += c;
     }
@@ -144,12 +146,12 @@ export function plated(){
 }
 
 /* ============ 铺料阶段（与 makiLog 同坐标系：48×16）============
-   海苔带 → 醋饭层 → 按配方顺序铺夹心条 → 最后卷成 makiLog。
-   夹心条的中心 y 与 makiLog 的条纹 y 一一对应，「铺→卷」动画可逐条对位。
-   夹心条厚度随数量自适应（≤2 种为 2px，≥3 种为 1px）。
-   纹理来自食材 sprite 本体：tileLayer 取 sprite 中部几行、跳过 K 描边列，
-   横向循环平铺 —— 辨识度与 02 组一致，新食材零成本接入。
-   fills 传食材 id（查 FILL_OF / SPRITES）或直接传调色板字母（退化为纯色）。 */
+   自由铺料版：按实际铺上的层序列合成平面视图（海苔/醋饭可在任意时机铺，
+   夹心按铺设顺序自下而上叠放：固定 2px 条，占米饭区 5..10 行的三个槽位
+   （9-10 / 7-8 / 5-6），超过 3 条后回卷、后铺的覆盖先铺的 —— 永不超出海苔范围。
+   夹心条中心 y 与 makiLog 的条纹 y 一致，「铺→卷」动画可逐条对位。
+   纹理来自食材 sprite 本体（tileLayer），新食材零成本接入。
+   layers 传层 id 数组（'nori'/'rice'/夹心 id，任意顺序可重复）。 */
 export const FILL_OF = { salmon:'O', tuna:'R', tamago:'Y', cucumber:'P', avocado:'A' };
 
 /* 用 sprite 内部纹理平铺矩形 [x0..x1]×[y0..y1]：横向周期 = 去边框宽度，
@@ -168,36 +170,72 @@ export function tileLayer(sp, x0, x1, y0, y1){
   };
 }
 
-export function flatStages(fills, w = 48, h = 16){
-  const n = fills.length;
-  const th = n >= 3 ? 1 : 2;
-  const build = upto => {          // 0=海苔 1=+醋饭 2+i=+第i种夹心（累积）
-    const off = i => (i - (n-1)/2) * 3;
-    const layers = [];
-    layers.push((x,y) => (y >= 4 && y <= 11) ? 'N' : null);                    // 海苔带
-    layers.push(tileLayer(SPRITES.nori, 2, w-3, 5, 10));                       // 海苔纹理
-    if(upto >= 1){
-      layers.push((x,y) => (x >= 3 && x < w-3 && y >= 5 && y <= 10) ? 'W' : null); // 醋饭
-      layers.push(tileLayer(SPRITES.rice, 4, w-5, 6, 9));                      // 醋饭颗粒
+export function flatLayers(layers, w = 48, h = 16){
+  const fills = layers.filter(id => id !== 'nori' && id !== 'rice');
+  const layersFn = [];
+  if(layers.includes('nori')){
+    layersFn.push((x,y) => (y >= 4 && y <= 11) ? 'N' : null);                    // 海苔带
+    layersFn.push(tileLayer(SPRITES.nori, 2, w-3, 5, 10));                       // 海苔纹理
+  }
+  if(layers.includes('rice')){
+    layersFn.push((x,y) => (x >= 3 && x < w-3 && y >= 5 && y <= 10) ? 'W' : null); // 醋饭
+    layersFn.push(tileLayer(SPRITES.rice, 4, w-5, 6, 9));                      // 醋饭颗粒
+  }
+  fills.forEach((id, k) => {
+    const y0 = 9 - (k % 3) * 2;                // 自下而上叠放，>3 条回卷覆盖先铺的
+    const col = FILL_OF[id] || id;
+    layersFn.push((x,y) => (x >= 6 && x < w-6 && y >= y0 && y < y0+2) ? col : null); // 夹心底色
+    if(SPRITES[id]) layersFn.push(tileLayer(SPRITES[id], 6, w-7, y0, y0+1)); // 夹心纹理
+  });
+  return compose(w, h, (x,y) => {
+    for(let i = layersFn.length-1; i >= 0; i--){
+      const c = layersFn[i](x,y);
+      if(c) return c;
     }
-    for(let k = 0; k < Math.max(0, upto - 1) && k < n; k++){
-      const id = fills[k];
-      const y0 = Math.round(h/2 + off(k)) - Math.floor(th/2);
-      const col = FILL_OF[id] || id;
-      layers.push((x,y) => (x >= 6 && x < w-6 && y >= y0 && y < y0+th) ? col : null); // 夹心底色
-      if(SPRITES[id]) layers.push(tileLayer(SPRITES[id], 6, w-7, y0, y0+th-1)); // 夹心纹理
-    }
-    return compose(w, h, (x,y) => {
-      for(let i = layers.length-1; i >= 0; i--){
-        const c = layers[i](x,y);
-        if(c) return c;
+    return '.';
+  });
+}
+
+/* ============ 出餐铃（16×8：罩盖 + 托盘，ready 阶段焦点目标） ============ */
+export const BELL = mk([
+"......KKKK......",
+".....KLLLLK.....",
+"....KLLWWLLK....",
+"...KLLLLLLLLK...",
+"..KKKKKKKKKKKK..",
+".KssssssssssssK.",
+".KssssssssssssK.",
+"..KKKKKKKKKKKK.."]);
+
+/* ============ 订单牌：餐厅挂签（顶部金属夹 + 木框 + 白纸） ============
+   程序化生成 78×46；夹心图标由 render 层按订单内容盖在纸面上，
+   备足的图标由 render 层淡化。 */
+export function orderTag(w = 78, h = 46){
+  const rows = [];
+  for(let y = 0; y < h; y++){
+    let s = '';
+    for(let x = 0; x < w; x++){
+      const cx = Math.abs(x - (w >> 1));
+      if(y < 5){                                   // 顶部金属夹子
+        s += cx < 8 ? ((y === 0 || cx === 7) ? 'K' : (y === 1 ? 'L' : 'G')) : '.';
+        continue;
       }
-      return '.';
-    });
-  };
-  const stages = [build(0), build(1)];
-  fills.forEach((_, i) => stages.push(build(i + 2)));
-  return stages;                   // 长度 = 2 + fills.length
+      const inFrame = y < 10 || y >= h - 4 || x < 4 || x >= w - 4;
+      if(inFrame){                                 // 木框：描边 + 受光面 + 内阴影
+        const border = y === 5 || y === h - 1 || x === 0 || x === w - 1;
+        if(border){ s += 'K'; continue; }
+        if(y === 6 || x === 1){ s += 'b'; continue; }
+        if(y === 9 || y === h - 4 || x === 3 || x === w - 4){ s += 'g'; continue; }
+        s += 'B';
+        continue;
+      }
+      if(y === 11){ s += 'X'; continue; }          // 纸面顶部红章线
+      if(y === h - 9 || y === h - 6){ s += 'w'; continue; } // 写单规则线
+      s += 'W';
+    }
+    rows.push(s);
+  }
+  return mk(rows);
 }
 
 /* 把任意 sprite 摆到案板中央（案板 64×20） */

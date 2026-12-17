@@ -1,4 +1,4 @@
-/* 数据层 —— 配方与食材字典（M0 只用固定配方，M1 起扩展经济字段） */
+/* 数据层 —— 食材字典 / 订单 / 计价（配方只是订单的一种来源，玩家可以自由铺料做错） */
 
 export interface RecipeDef {
   id: string;
@@ -6,18 +6,87 @@ export interface RecipeDef {
   fills: string[];
 }
 
-/** M0 固定配方：三文鱼黄瓜卷 */
+/** M0 配方：三文鱼黄瓜卷（订单来源之一） */
 export const M0_RECIPE: RecipeDef = {
   id: 'salmon-cuke',
   name: '三文鱼黄瓜卷',
   fills: ['salmon', 'cucumber'],
 };
 
-/** 每份卷的基础层：先铺海苔、再铺醋饭，之后按配方顺序铺夹心 */
-export const BASE_LAYERS: string[] = ['nori', 'rice'];
+/** 结构性材料：卷成型必须有，但不参与夹心计价 */
+export const BASE_REQUIRED: string[] = ['nori', 'rice'];
 
-/** 铺料槽顺序 = 基础层 + 配方夹心 */
-export const SLOTS: string[] = [...BASE_LAYERS, ...M0_RECIPE.fills];
+/** 可自由取用的夹心池（随机点单从这里抽） */
+export const FILL_POOL: string[] = ['salmon', 'tuna', 'cucumber', 'avocado', 'tamago'];
+
+/** 食材架上的全部槽位（铺料可选的完整范围） */
+export const RACK: string[] = [...BASE_REQUIRED, ...FILL_POOL];
+
+/** 夹心层数上限（保护卷体美术不溢出） */
+export const MAX_FILLS = 6;
+
+/** 计价：完美匹配全额，按夹心匹配率打折，多余夹心扣钱 */
+export const BASE_PRICE = 1000;
+export const EXTRA_PENALTY = 150;
+
+export interface Order {
+  id: string;
+  name: string;
+  /** 要求的夹心（多重集合，M0 内不重复） */
+  fills: string[];
+}
+
+/** 配方单 / 随机单同构：判分只认 Order，不关心来源 */
+export function genOrder(): Order {
+  if (Math.random() < 0.5) {
+    return { id: M0_RECIPE.id, name: M0_RECIPE.name, fills: [...M0_RECIPE.fills] };
+  }
+  const pool = [...FILL_POOL].sort(() => Math.random() - 0.5);
+  const picks = pool.slice(0, 1 + Math.floor(Math.random() * 3));
+  return { id: `rand-${Date.now() % 100000}`, name: '自由点单', fills: picks };
+}
+
+/** 实际铺层 → 参与计价/成卷外观的夹心序列（结构性材料不计入，重复铺也不计入） */
+export function contentFills(layers: string[]): string[] {
+  return layers.filter(id => !BASE_REQUIRED.includes(id));
+}
+
+export interface Judge {
+  perfect: boolean;
+  /** 命中的夹心份数 */
+  matched: number;
+  /** 缺少的份数 */
+  missing: number;
+  /** 多余的份数 */
+  extra: number;
+  money: number;
+  /** 食材 id → 还差几份（HUD 提示用） */
+  missingIds: Record<string, number>;
+}
+
+/** 夹心多重集合比对：全对 = 全额；否则按匹配率折价，每份多余再扣 */
+export function judgeOrder(order: Order, contents: string[]): Judge {
+  const need: Record<string, number> = {};
+  order.fills.forEach(f => { need[f] = (need[f] ?? 0) + 1; });
+  const got: Record<string, number> = {};
+  contents.forEach(f => { got[f] = (got[f] ?? 0) + 1; });
+
+  const ids = new Set([...Object.keys(need), ...Object.keys(got)]);
+  let matched = 0;
+  const missingIds: Record<string, number> = {};
+  for (const id of ids) {
+    const n = need[id] ?? 0, h = got[id] ?? 0;
+    matched += Math.min(n, h);
+    if (n > h) missingIds[id] = n - h;
+  }
+  const required = order.fills.length;
+  const extra = contents.length - matched;
+  const perfect = matched === required && extra === 0;
+  const money = perfect
+    ? BASE_PRICE
+    : Math.max(0, Math.round((BASE_PRICE * matched) / required) - extra * EXTRA_PENALTY);
+  return { perfect, matched, missing: required - matched, extra, money, missingIds };
+}
 
 export const ING_NAME: Record<string, string> = {
   nori: '海苔',

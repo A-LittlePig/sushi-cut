@@ -1,9 +1,10 @@
-/* 渲染层：把 art/ 的 sprite 画上 canvas，并持有动画中间量 view */
+/* 渲染层：把 art/ 的 sprite 画上 canvas，并持有动画中间量 view
+   自由铺料版：卷体/切片/平面层全部按实际铺层动态生成（按层序列缓存） */
 
 import { PAL, mk } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
-import { board, plate, makiLog, flatStages, sliceLog, cutPiece, FILL_OF } from '../../art/scenes.js';
-import { M0_RECIPE, SLOTS } from '../data/recipes.js';
+import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF } from '../../art/scenes.js';
+import { RACK, contentFills } from '../data/recipes.js';
 import type { GameState } from './state.js';
 
 export interface Sprite { w: number; h: number; rows: string[] }
@@ -17,8 +18,8 @@ const SEG = 48 / 6;
 
 /* ---- 布局（逻辑像素） ---- */
 const SLOT_GAP = 12;
-export const SLOT_POS = SLOTS.map((_, i) => {
-  const rowW = SLOTS.length * 16 + (SLOTS.length - 1) * SLOT_GAP;
+export const SLOT_POS = RACK.map((_, i) => {
+  const rowW = RACK.length * 16 + (RACK.length - 1) * SLOT_GAP;
   const x0 = Math.round((W - rowW) / 2);
   return { x: x0 + i * (16 + SLOT_GAP), y: 8 };
 });
@@ -26,27 +27,88 @@ export const BOARD_X = 96, BOARD_Y = 56;      // 案板 64×20
 export const LOG_X = 104, LOG_Y = 58;         // 卷/铺层 48×16（案板中心 x=128）
 export const KNIFE_Y = 46;                    // 柳刃 32×12
 export const PLATE_X = 96, PLATE_Y = 118;     // 碟子 64×44
+export const SERVE_X = 200, SERVE_Y = 114;    // 出餐铃 16×8（右列）
 
-/* ---- 静态资源（按 M0 配方生成一次） ---- */
+/* ---- 静态资源 ---- */
 const BOARD = board(64, 20);
 const PLATE = plate(64, 44);
-export const STAGES: Sprite[] = flatStages(M0_RECIPE.fills);
-/* 每层差分：STAGES[i] 相对 STAGES[i-1] 新增的像素。
-   铺料动画只让差分层下落，已铺好的部分保持静止。 */
-export const DELTAS: Sprite[] = STAGES.map((st, i) => {
-  if (i === 0) return st;
-  const prev = STAGES[i - 1];
-  const rows = st.rows.map((row, y) =>
+const ORDER_TAG = orderTag(78, 46) as Sprite;   // 订单挂签（78×46，左列）
+const TAG_X = 4, TAG_Y = 36;
+const EMPTY_LOG = mk(Array.from({ length: 16 }, () => '.'.repeat(48)));
+
+/* ---- 按铺层序列动态生成（缓存键 = 层序列） ---- */
+const stageCache = new Map<string, Sprite[]>();
+const deltaCache = new Map<string, Sprite>();
+const logCache = new Map<string, Sprite>();
+const pieceCache = new Map<string, Sprite>();
+const sliceCache = new Map<string, Sprite>();
+
+function flatAt(layers: string[]): Sprite {
+  return layers.length ? flatLayers(layers) as Sprite : EMPTY_LOG;
+}
+
+/** 铺层序列各阶段的累积视图：stages[i] = 铺了前 i 层的样子 */
+function stagesFor(layers: string[]): Sprite[] {
+  const key = layers.join(',');
+  let st = stageCache.get(key);
+  if (!st) {
+    st = [];
+    for (let i = 0; i <= layers.length; i++) st.push(flatAt(layers.slice(0, i)));
+    stageCache.set(key, st);
+  }
+  return st;
+}
+
+function diff(next: Sprite, prev: Sprite): Sprite {
+  const rows = next.rows.map((row, y) =>
     row.split('').map((c, x) => (c !== prev.rows[y][x] ? c : '.')).join(''));
   return mk(rows);
-});
-const LOG: Sprite = makiLog(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
-const PIECE: Sprite = cutPiece(M0_RECIPE.fills.map(id => (FILL_OF as Record<string, string>)[id]));
+}
 
-const sliceCache = new Map<number, Sprite>();
-function sliced(cuts: number): Sprite {
-  if (!sliceCache.has(cuts)) sliceCache.set(cuts, sliceLog(LOG, cuts, 1) as Sprite);
-  return sliceCache.get(cuts)!;
+/** 铺 item 这一层时下落的差分（canonical 顺序下新增可见的像素） */
+export function deltaFor(layers: string[], item: string): Sprite {
+  const key = `${layers.join(',')}>${item}`;
+  let d = deltaCache.get(key);
+  if (!d) {
+    d = diff(flatAt([...layers, item]), flatAt(layers));
+    deltaCache.set(key, d);
+  }
+  return d;
+}
+
+/** 当前铺层的静止视图（卷动画压扁前的那一帧） */
+export function flatOf(layers: string[]): Sprite {
+  return flatAt(layers);
+}
+
+function logFor(contents: string[]): Sprite {
+  const key = contents.join(',');
+  let sp = logCache.get(key);
+  if (!sp) {
+    sp = makiLog(contents.map(id => (FILL_OF as Record<string, string>)[id] ?? id)) as Sprite;
+    logCache.set(key, sp);
+  }
+  return sp;
+}
+
+function pieceFor(contents: string[]): Sprite {
+  const key = contents.join(',');
+  let sp = pieceCache.get(key);
+  if (!sp) {
+    sp = cutPiece(contents.map(id => (FILL_OF as Record<string, string>)[id] ?? id)) as Sprite;
+    pieceCache.set(key, sp);
+  }
+  return sp;
+}
+
+function sliced(contents: string[], cuts: number): Sprite {
+  const key = `${contents.join(',')}|${cuts}`;
+  let sp = sliceCache.get(key);
+  if (!sp) {
+    sp = sliceLog(logFor(contents), cuts, 1) as Sprite;
+    sliceCache.set(key, sp);
+  }
+  return sp;
 }
 
 /* ---- 动画中间量（由 fsm 的补间驱动） ---- */
@@ -127,37 +189,59 @@ function shakeOff(s: GameState, id: string): number {
   return Math.sin(now * 0.05) * 1.5;
 }
 
+/** 订单挂签：图标盖在纸面上（水平居中），已备足的淡化 */
+function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
+  blit(ctx, ORDER_TAG, TAG_X, TAG_Y);
+  const fills = s.order.fills;
+  const total = fills.length * 16 + (fills.length - 1) * 8;
+  const x0 = TAG_X + Math.round((ORDER_TAG.w - total) / 2);
+  const counts: Record<string, number> = {};
+  for (const id of contentFills(s.layers)) counts[id] = (counts[id] ?? 0) + 1;
+  fills.forEach((id, i) => {
+    const need = fills.filter(f => f === id).length;
+    const ok = (counts[id] ?? 0) >= need;
+    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + 15, 1, ok ? 0.35 : 1);
+  });
+}
+
 /* ---- 主绘制 ---- */
 export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
   ctx.clearRect(0, 0, W * SCALE, H * SCALE);
   const t = performance.now();
 
-  // 食材槽（已用的淡化，错按的抖动）
-  SLOTS.forEach((id, i) => {
-    const { x, y } = SLOT_POS[i];
-    blit(ctx, (SPRITES as Record<string, Sprite>)[id], x + shakeOff(s, id), y, 1, i < s.laid ? 0.3 : 1);
+  // 食材架（自由铺料：不淡化，可重复取用；错按的抖动）
+  RACK.forEach((id, i) => {
+    blit(ctx, (SPRITES as Record<string, Sprite>)[id], SLOT_POS[i].x + shakeOff(s, id), SLOT_POS[i].y);
   });
 
   // 案板
   blit(ctx, BOARD, BOARD_X, BOARD_Y);
 
+  const contents = contentFills(s.layers);
+
   if (s.phase === 'laying') {
-    if (s.laid > 0) blit(ctx, STAGES[s.laid - 1], LOG_X, LOG_Y);   // 已铺层静止
+    const st = stagesFor(s.layers);
+    if (s.layers.length > 0) blit(ctx, st[s.layers.length], LOG_X, LOG_Y);   // 已铺层静止
     if (view.laySprite) blit(ctx, view.laySprite, LOG_X, LOG_Y + view.layY); // 只有新层下落
   } else if (s.phase === 'rolling') {
     const k = view.rollK;
     if (k < 0.5) {
-      blit(ctx, STAGES[STAGES.length - 1], LOG_X, LOG_Y, 1 - (k / 0.5) * 0.6);  // 1 → 0.4
+      blit(ctx, flatOf(s.layers), LOG_X, LOG_Y, 1 - (k / 0.5) * 0.6);  // 1 → 0.4
     } else {
-      blit(ctx, LOG, LOG_X, LOG_Y, Math.min(1, 0.4 + ((k - 0.5) / 0.5) * 0.65)); // 0.4 → 1.05
+      blit(ctx, logFor(contents), LOG_X, LOG_Y, Math.min(1, 0.4 + ((k - 0.5) / 0.5) * 0.65)); // 0.4 → 1.05
     }
   } else if (s.phase === 'cutting') {
-    blit(ctx, sliced(s.cuts), LOG_X, LOG_Y);
+    blit(ctx, sliced(contents, s.cuts), LOG_X, LOG_Y);
     blit(ctx, SPRITES.knife as Sprite, view.knifeX, view.knifeY + view.knifeCut);
-  } else if (s.phase === 'plating' || s.phase === 'done') {
+  } else if (s.phase === 'plating' || s.phase === 'ready' || s.phase === 'done') {
     blit(ctx, PLATE, PLATE_X, PLATE_Y, 1, view.plateA);
+    const PIECE = pieceFor(contents);
     for (const p of view.pieces) blit(ctx, PIECE, p.x, p.y, 1, view.plateA);
   }
+
+  // 订单卡 + 出餐铃
+  drawOrderCard(ctx, s);
+  if (s.phase === 'ready') blit(ctx, BELL, SERVE_X, SERVE_Y);
 
   // 焦点框
   if (!s.busy) {

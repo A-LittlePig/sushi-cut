@@ -56,19 +56,19 @@
 <script type="module">
 import { PAL, TRANSPARENT } from './palette.js';
 import { SPRITES } from './sprites.js';
-import { board, plate, makiLog, sliceLog, cutPiece, flatStages, onBoard, FILL_OF, plated }
+import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, onBoard, FILL_OF, plated }
   from './scenes.js';
 
 /* ============ 展示分组 ============ */
 const ING_NAME = { salmon:'三文鱼', tuna:'金枪鱼', cucumber:'黄瓜', avocado:'牛油果', tamago:'玉子烧' };
 /* 一套配方 → 铺料各阶段 + 卷成条，全部动态生成 */
 function flatItems(fills, name){
-  const stages = flatStages(fills);
+  const layers = upto => ['nori', 'rice', ...fills.slice(0, upto)];
   const items = [
-    { sp: onBoard(stages[0]), cap:['铺海苔','nori'] },
-    { sp: onBoard(stages[1]), cap:['铺醋饭','rice'] },
+    { sp: onBoard(flatLayers(['nori'])), cap:['铺海苔','nori'] },
+    { sp: onBoard(flatLayers(['nori', 'rice'])), cap:['铺醋饭','rice'] },
   ];
-  fills.forEach((id, i) => items.push({ sp: onBoard(stages[i+2]), cap:['铺' + ING_NAME[id], id] }));
+  fills.forEach((id, i) => items.push({ sp: onBoard(flatLayers(layers(i + 1))), cap:['铺' + ING_NAME[id], id] }));
   items.push({ sp: onBoard(makiLog(fills.map(id => FILL_OF[id]))), cap:['卷成条 · ' + name, 'rolled'] });
   return items;
 }

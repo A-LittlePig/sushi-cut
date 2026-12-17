@@ -1,29 +1,23 @@
-/* 游戏逻辑：焦点表 + 各阶段动作（铺/卷/切/摆盘），动画全部走 anim.ts 补间 */
+/* 游戏逻辑：焦点表 + 各阶段动作（铺/卷/切/摆盘/出餐），动画全部走 anim.ts 补间
+   自由铺料：不校验顺序、允许铺错；只有海苔+醋饭是卷成型的前置 */
 
-import { tween, wait, easeOutQuad, easeInQuad } from './anim.js';
+import { tween, wait, easeOutQuad } from './anim.js';
 import {
   view, resetView, SLOT_POS, LOG_X, LOG_Y, KNIFE_Y, BOARD_X, BOARD_Y, PLATE_X, PLATE_Y,
-  CUT_TOTAL, STAGES, DELTAS,
+  CUT_TOTAL, SERVE_X, SERVE_Y, deltaFor,
 } from './render.js';
-import { M0_RECIPE, BASE_LAYERS, SLOTS, ING_NAME } from '../data/recipes.js';
+import { RACK, BASE_REQUIRED, MAX_FILLS, ING_NAME, contentFills, judgeOrder } from '../data/recipes.js';
 import { setHint, newState, type GameState } from './state.js';
 import type { Focusable } from './input.js';
 
-const FILLS = M0_RECIPE.fills;
-const LAY_TOTAL = BASE_LAYERS.length + FILLS.length;
 const SEG = 48 / 6;
-
-/** 第 laid 层该铺的食材 id */
-export function expectedLayer(laid: number): string {
-  return laid < BASE_LAYERS.length ? BASE_LAYERS[laid] : FILLS[laid - BASE_LAYERS.length];
-}
 
 /** 当前阶段可聚焦的元素（busy 时无焦点） */
 export function focusables(s: GameState): Focusable[] {
   if (s.busy) return [];
   switch (s.phase) {
     case 'laying': {
-      const list: Focusable[] = SLOTS.map((id, i) => ({
+      const list: Focusable[] = RACK.map((id, i) => ({
         id, zone: 'ingredients', x: SLOT_POS[i].x, y: SLOT_POS[i].y, w: 16, h: 16,
       }));
       list.push({ id: 'board', zone: 'board', x: BOARD_X, y: BOARD_Y, w: 64, h: 20 });
@@ -31,6 +25,8 @@ export function focusables(s: GameState): Focusable[] {
     }
     case 'cutting':
       return [{ id: 'knife', zone: 'knife', x: view.knifeX, y: view.knifeY, w: 32, h: 12 }];
+    case 'ready':
+      return [{ id: 'serve', zone: 'serve', x: SERVE_X - 4, y: SERVE_Y - 4, w: 24, h: 16 }];
     case 'done':
       return [{ id: 'restart', zone: 'restart', x: PLATE_X, y: PLATE_Y, w: 64, h: 44 }];
     default:
@@ -47,41 +43,47 @@ export function shake(s: GameState, id: string, msg?: string): void {
 export function confirm(s: GameState): void {
   if (s.busy) return;
   if (s.phase === 'laying') {
-    if (s.focus === 'board') {
-      if (s.laid >= LAY_TOTAL) startRoll(s);
-      else shake(s, 'board', '材料还没铺完');
-      return;
-    }
-    if (s.laid >= LAY_TOTAL) {
-      shake(s, s.focus, '材料齐了 —— 选中案板卷起来');
-      return;
-    }
-    const exp = expectedLayer(s.laid);
-    if (s.focus !== exp) {
-      shake(s, s.focus, `现在该铺：${ING_NAME[exp]}`);
-      return;
-    }
-    layLayer(s);
+    if (s.focus === 'board') tryRoll(s);
+    else lay(s, s.focus);
     return;
   }
   if (s.phase === 'cutting' && s.focus === 'knife') cut(s);
+  if (s.phase === 'ready' && s.focus === 'serve') submit(s);
 }
 
-/* ---- 铺一层：整层从上方落下 ---- */
-function layLayer(s: GameState): void {
+/* ---- 铺一层：海苔 → 醋饭 顺序固定（结构性打底），之后夹心自由选、可重复 ---- */
+function lay(s: GameState, id: string): void {
+  const hasNori = s.layers.includes('nori');
+  const hasRice = s.layers.includes('rice');
+  if (id === 'nori' && hasNori) { shake(s, id, '海苔只要一层'); return; }
+  if (id === 'rice' && hasRice) { shake(s, id, '醋饭只要一层'); return; }
+  if (!hasNori && id !== 'nori') { shake(s, id, '先用海苔打底'); return; }
+  if (hasNori && !hasRice && id !== 'rice') { shake(s, id, '海苔之上先铺醋饭'); return; }
+  if (contentFills(s.layers).length >= MAX_FILLS) {
+    shake(s, id, '夹心堆不下了');
+    return;
+  }
   s.busy = true;
-  view.laySprite = DELTAS[s.laid];   // 只让新增的那一层落下
+  view.laySprite = deltaFor(s.layers, id);   // 只让新增的那一层落下
   tween(260, k => { view.layY = (1 - k) * -10; }, () => {
     view.laySprite = null;
     view.layY = 0;
-    s.laid++;
-    s.busy = false;
-    // 焦点自动跳到下一步
-    s.focus = s.laid >= LAY_TOTAL ? 'board' : expectedLayer(s.laid);
+    s.layers.push(id);
+    if (id === 'nori') s.focus = 'rice';   // 打底顺序固定：铺完海苔自动选中醋饭
+    s.busy = false;   // 夹心阶段焦点原地不动：连按可叠同一种料
   }, easeOutQuad);
 }
 
-/* ---- 卷起：铺层压扁 → 卷体弹出 ---- */
+/* ---- 卷起：海苔+醋饭齐了才允许成型 ---- */
+function tryRoll(s: GameState): void {
+  const missing = BASE_REQUIRED.filter(b => !s.layers.includes(b));
+  if (missing.length) {
+    shake(s, 'board', `卷不起来 —— 还缺：${missing.map(m => ING_NAME[m]).join('、')}`);
+    return;
+  }
+  startRoll(s);
+}
+
 function startRoll(s: GameState): void {
   s.busy = true;
   s.phase = 'rolling';
@@ -120,7 +122,7 @@ function cut(s: GameState): void {
   }
 }
 
-/* ---- 摆盘：碟子淡入，六块切片依次抛物线飞到上三下三 ---- */
+/* ---- 摆盘：碟子淡入，切片依次抛物线飞到上三下三，完成后等待出餐 ---- */
 function plateAnim(s: GameState): void {
   s.busy = true;
   s.phase = 'plating';
@@ -136,15 +138,22 @@ function plateAnim(s: GameState): void {
         p.x = fx + (tx - fx) * k;
         p.y = fy + (ty - fy) * k - Math.sin(k * Math.PI) * 10;
       }, i === spots.length - 1 ? () => {
-        s.phase = 'done';
-        s.focus = 'restart';
+        s.phase = 'ready';
+        s.focus = 'serve';
         s.busy = false;
       } : undefined, easeOutQuad);
     });
   });
 }
 
-/** 重开一局（R 键或 done 阶段确认） */
+/* ---- 出餐：结算只在此刻发生，铺错只能照单全收、按匹配率折价 ---- */
+function submit(s: GameState): void {
+  s.result = judgeOrder(s.order, contentFills(s.layers));
+  s.phase = 'done';
+  s.focus = 'restart';
+}
+
+/** 重开一局（R 键或 done 阶段确认），生成新订单 */
 export function restart(s: GameState): void {
   Object.assign(s, newState());
   resetView();
