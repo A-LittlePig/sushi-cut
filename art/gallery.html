@@ -56,6 +56,8 @@
 <script type="module">
 import { PAL, TRANSPARENT } from './palette.js';
 import { SPRITES } from './sprites.js';
+import { LIKE_GOLD, LIKE_SOFT, LIKE_DIGITS, LIKE_INK } from './like.js';
+import { tween, update as updateAnims, easeOutQuad } from '../src/game/anim.ts';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, onBoard, FILL_OF, plated }
   from './scenes.js';
 
@@ -120,20 +122,29 @@ const GROUPS = [
     items:[
       { sp: plated(), cap:['成品摆盘','Plated'] },
     ]},
+  { title:'08 · 点赞板交互预览（混合密度 2×）', note:'64×64 像素画（原图 9 色）按 2× 密度显示为 32×32 逻辑像素，4× 档 ≈ 游戏内 k=4 的 1:1 观感，6×/8× 为放大检查。A/B 图形相同、仅调色板不同。点击画布试试点赞：弹一下 + 数字滚动 + +1 飘字（动画由 src/game/anim.ts 的 tween 驱动）',
+    items:[
+      { like: LIKE_GOLD, cap:['A · 原味金（原图配色）','64×64 @2× · 点画布试试点赞'] },
+      { like: LIKE_SOFT, cap:['B · 低饱和店风','64×64 @2× · 点画布试试点赞'] },
+    ]},
 ];
 
 /* ============ 渲染器 ============ */
 function drawCanvas(sp, scale){
+  // density=1：每格 scale px；density=2：每格 scale/2 px（同一占位 2× 像素密度），调色板优先用 sprite 自带的 pal
+  const cell = scale / (sp.density ?? 1);
+  const pal = sp.pal ?? PAL;
   const c = document.createElement('canvas');
-  c.width = sp.w * scale; c.height = sp.h * scale;
+  c.width = Math.round(sp.w * cell); c.height = Math.round(sp.h * cell);
   const g = c.getContext('2d');
   g.imageSmoothingEnabled = false;
   for(let y = 0; y < sp.h; y++)
     for(let x = 0; x < sp.w; x++){
-      const col = PAL[sp.rows[y][x]];
+      const col = pal[sp.rows[y][x]];
       if(!col) continue;
       g.fillStyle = col;
-      g.fillRect(x*scale, y*scale, scale, scale);
+      const x0 = Math.round(x * cell), y0 = Math.round(y * cell);
+      g.fillRect(x0, y0, Math.round((x + 1) * cell) - x0, Math.round((y + 1) * cell) - y0);
     }
   return c;
 }
@@ -162,9 +173,140 @@ function drawSwatch(hex, scale){
 
 /* ============ 页面编排 ============ */
 let MODE = 'pixel', SCALE = 6;
+const LIKE_ITEMS = [];
+
+/* ---- 点赞板交互预览（逻辑舞台 56×62；图标 32×32 @2× 密度；数字 5×7 像素字） ---- */
+const LB = {
+  W: 56, H: 62,
+  board: { x: 5, y: 3, w: 46, h: 55 },
+  icon: { x: 12, y: 8, w: 32, h: 32 },
+  count: { cx: 28, top: 45, clipY: 43, clipH: 11 },
+};
+
+function newLikeState(sp){
+  return {
+    like: sp, count: 128, roll: null, bounceK: null, floats: [],
+    raster: null, rasterScale: 0, canvas: null,
+  };
+}
+function likeClick(it){
+  // 1) 数字滚动：旧数字上滑、新数字从下方滑入
+  it.count += 1;
+  const roll = { from: it.count - 1, to: it.count, k: 0 };
+  it.roll = roll;
+  tween(340, k => { if(it.roll === roll) roll.k = k; }, () => { if(it.roll === roll) it.roll = null; }, easeOutQuad);
+  // 2) 图标弹一下：阻尼弹簧曲线（过冲后轻微回弹再归位）
+  it.bounceK = 0;
+  tween(520, k => { it.bounceK = k; }, () => { it.bounceK = null; });
+  // 3) +1 飘字：上浮 + 淡出，多次点击可叠加
+  const f = { k: 0, dx: it.floats.length ? ((it.floats.length % 3) - 1) * 5 : 0 };
+  it.floats.push(f);
+  tween(720, k => { f.k = k; }, () => { it.floats = it.floats.filter(x => x !== f); }, easeOutQuad);
+}
+function fillLogical(ctx, s, x, y, w, h, color){
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x * s), Math.round(y * s), Math.round(w * s), Math.round(h * s));
+}
+/* 1× 像素木牌（与全游戏同像素粒度） */
+function drawPlaque(ctx, s){
+  const { x, y, w, h } = LB.board;
+  fillLogical(ctx, s, x, y, w, h, PAL.K);                   // 外描边
+  fillLogical(ctx, s, x + 1, y + 1, w - 2, 1, PAL.b);      // 顶高光
+  fillLogical(ctx, s, x + 1, y + 1, 1, h - 2, PAL.b);      // 左高光
+  fillLogical(ctx, s, x + 1, y + h - 2, w - 2, 1, PAL.M);  // 底阴影
+  fillLogical(ctx, s, x + w - 2, y + 1, 1, h - 2, PAL.M);  // 右阴影
+  fillLogical(ctx, s, x + 2, y + 2, w - 4, h - 4, PAL.B);  // 木面
+  // 木纹短线（露在图标四周）
+  fillLogical(ctx, s, x + 3, y + 6, 3, 1, PAL.M);
+  fillLogical(ctx, s, x + w - 7, y + 11, 3, 1, PAL.M);
+  fillLogical(ctx, s, x + 3, y + 26, 2, 1, PAL.M);
+  fillLogical(ctx, s, x + w - 7, y + 34, 3, 1, PAL.M);
+  fillLogical(ctx, s, x + 4, y + h - 9, 3, 1, PAL.M);
+  // 四角铜钉
+  for(const [nx, ny] of [[x + 2, y + 2], [x + w - 3, y + 2], [x + 2, y + h - 3], [x + w - 3, y + h - 3]])
+    fillLogical(ctx, s, nx, ny, 1, 1, PAL.L);
+}
+/* 5×7 像素字：pixel=1 每格 1 逻辑像素（计数），pixel=2 每格 2 逻辑像素（+1 飘字）
+   color 可传单色字符串，或 { hi, mid, lo, shadow } 三段暖金（上两行 hi / 中三行 mid / 下两行 lo） */
+function drawPixelText(ctx, s, text, cx, top, color, { pixel = 1, alpha = 1, shadow = true } = {}){
+  const u = s * pixel;
+  const total = (text.length * 5 + (text.length - 1)) * pixel;
+  const x = Math.round((cx - total / 2) * s);
+  const y = Math.round(top * s);
+  const shadeAt = (fill, r) => typeof fill === 'string' ? fill : (r < 2 ? fill.hi : r < 5 ? fill.mid : fill.lo);
+  const paint = (fill, ox, oy, a) => {
+    ctx.globalAlpha = a;
+    let gx = x + ox;
+    for(const ch of text){
+      const rows = LIKE_DIGITS[ch];
+      if(rows) for(let r = 0; r < 7; r++){
+        ctx.fillStyle = shadeAt(fill, r);
+        const row = rows[r];
+        for(let c = 0; c < 5; c++) if(row[c] === '#') ctx.fillRect(gx + c * u, y + oy + r * u, u, u);
+      }
+      gx += 6 * u;
+    }
+    ctx.globalAlpha = 1;
+  };
+  if(shadow) paint(typeof color === 'string' ? PAL.K : (color.shadow ?? PAL.K), u, u, alpha);
+  paint(color, 0, 0, alpha);
+}
+function drawLikePlaque(it){
+  const c = it.canvas, s = SCALE;
+  if(!c || !it.raster) return;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, c.width, c.height);
+  drawPlaque(ctx, s);
+
+  // 图标：阻尼弹簧 pop 曲线（约 1.14 倍过冲 → 轻微回弹 → 1）
+  let pop = 1;
+  if(it.bounceK != null){
+    const t = it.bounceK;
+    pop = 1 + 0.34 * Math.exp(-3.5 * t) * Math.sin(2.2 * Math.PI * t) * (1 - t);
+  }
+  const base = it.raster;
+  const dw = Math.round(base.width * pop), dh = Math.round(base.height * pop);
+  const cx = (LB.icon.x + LB.icon.w / 2) * s, cy = (LB.icon.y + LB.icon.h / 2) * s;
+  ctx.drawImage(base, Math.round(cx - dw / 2), Math.round(cy - dh / 2), dw, dh);
+
+  // 计数：滚动时旧数字上滑离场、新数字从下方滑入，裁剪在木牌计数条内
+  const { cx: ccx, top, clipY, clipH } = LB.count;
+  const { x: bx, w: bw } = LB.board;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bx * s, clipY * s, bw * s, clipH * s);
+  ctx.clip();
+  const roll = it.roll;
+  if(roll){
+    drawPixelText(ctx, s, String(roll.from), ccx, top - 9 * roll.k, LIKE_INK.count);
+    drawPixelText(ctx, s, String(roll.to), ccx, top + 9 * (1 - roll.k), LIKE_INK.count);
+  } else {
+    drawPixelText(ctx, s, String(it.count), ccx, top, LIKE_INK.count);
+  }
+  ctx.restore();
+
+  // +1 飘字（画在最上层）
+  for(const f of it.floats){
+    const alpha = f.k < 0.55 ? 1 : Math.max(0, 1 - (f.k - 0.55) / 0.45);
+    drawPixelText(ctx, s, '+1', 37 + f.dx, 31 - 19 * f.k, LIKE_INK.float, { pixel: 2, alpha });
+  }
+}
+function prepareLike(it){
+  const c = it.canvas, s = SCALE;
+  const w = LB.W * s, h = LB.H * s;
+  if(c.width !== w || c.height !== h){ c.width = w; c.height = h; }
+  if(it.rasterScale !== s){
+    it.raster = drawCanvas(it.like, s);
+    it.rasterScale = s;
+  }
+  drawLikePlaque(it);
+}
+
 function build(){
   const app = document.getElementById('app');
   app.innerHTML = '';
+  LIKE_ITEMS.length = 0;
   GROUPS.forEach(g => {
     const sec = document.createElement('section');
     sec.className = 'grp';
@@ -179,6 +321,17 @@ function build(){
       cell.append(frame, cap);
       row.appendChild(cell);
       it.frame = frame;
+      if(it.like){
+        const state = newLikeState(it.like);
+        const canvas = document.createElement('canvas');
+        canvas.style.cursor = 'pointer';
+        canvas.title = '点击点赞 +1';
+        canvas.addEventListener('pointerdown', e => { e.preventDefault(); likeClick(state); });
+        state.canvas = canvas;
+        it.likeItem = state;
+        it.frame.appendChild(canvas);
+        LIKE_ITEMS.push(state);
+      }
     });
     sec.appendChild(row);
     app.appendChild(sec);
@@ -187,6 +340,7 @@ function build(){
 }
 function paint(){
   GROUPS.forEach(g => g.items.forEach(it => {
+    if(it.like){ prepareLike(it.likeItem); return; }
     it.frame.innerHTML = '';
     if(MODE === 'pixel'){
       it.frame.appendChild(it.swatch ? drawSwatch(it.swatch, SCALE) : drawCanvas(it.sp, SCALE));
@@ -219,6 +373,17 @@ document.querySelectorAll('[data-s]').forEach(b => {
   };
 });
 build();
+
+/* 交互预览常驻驱动：每帧推进 anim.ts 补间并重绘点赞板 */
+let likeLast = performance.now();
+function likeFrame(now){
+  const dt = Math.min(50, now - likeLast);
+  likeLast = now;
+  updateAnims(dt);
+  LIKE_ITEMS.forEach(drawLikePlaque);
+  requestAnimationFrame(likeFrame);
+}
+requestAnimationFrame(likeFrame);
 </script>
 </body>
 </html>

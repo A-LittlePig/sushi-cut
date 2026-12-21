@@ -8,6 +8,7 @@ import {
 } from './render.js';
 import { RACK, BASE_REQUIRED, MAX_FILLS, ING_NAME, contentFills, judgeOrder } from '../data/recipes.js';
 import { setHint, newState, type GameState } from './state.js';
+import { getLikes, tryEarnLike } from './likes.js';
 import type { Focusable } from './input.js';
 
 const SEG = 48 / 6;
@@ -155,6 +156,28 @@ function submit(s: GameState): void {
   s.result = judgeOrder(s.order, contentFills(s.layers));
   s.phase = 'done';
   s.focus = 'restart';
+  // 完美匹配后按概率获得顾客点赞：累计 +1 并播放点赞板反馈
+  if (s.result.perfect) {
+    const before = getLikes();
+    if (tryEarnLike()) {
+      s.liked = true;
+      playLikeGain(before, before + 1);
+    }
+  }
+}
+
+/* ---- 点赞板反馈：数字滚动 + 图标弹一下 + +1 飘字（与 gallery 预览同一套补间） ---- */
+function playLikeGain(from: number, to: number): void {
+  const roll = { from, to, k: 0 };
+  view.likeRoll = roll;
+  tween(340, k => { if (view.likeRoll === roll) roll.k = k; }, () => { if (view.likeRoll === roll) view.likeRoll = null; }, easeOutQuad);
+
+  view.likeBounceK = 0;
+  tween(520, k => { view.likeBounceK = k; }, () => { view.likeBounceK = null; });
+
+  const f = { k: 0, dx: view.likeFloats.length ? ((view.likeFloats.length % 3) - 1) * 3 : 0 };
+  view.likeFloats.push(f);
+  tween(720, k => { f.k = k; }, () => { view.likeFloats = view.likeFloats.filter(x => x !== f); }, easeOutQuad);
 }
 
 /** 重开一局（R 键或 done 阶段确认），生成新订单 */

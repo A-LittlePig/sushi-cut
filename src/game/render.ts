@@ -3,11 +3,13 @@
 
 import { PAL, mk, mulberry32 } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
+import { LIKE_GOLD_BADGE, LIKE_DIGITS, LIKE_INK } from '../../art/like.js';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF, shopBack, customer } from '../../art/scenes.js';
 import { RACK, contentFills, orderMurmur, ING_NAME, type Order } from '../data/recipes.js';
+import { getLikes } from './likes.js';
 import type { GameState } from './state.js';
 
-export interface Sprite { w: number; h: number; rows: string[] }
+export interface Sprite { w: number; h: number; rows: string[]; density?: number; pal?: Record<string, string> }
 export interface Rect { id: string; x: number; y: number; w: number; h: number }
 
 export const SCALE = 4;
@@ -28,7 +30,17 @@ export const BOARD_X = 96, BOARD_Y = 150;     // 案板 64×20（厨师台前景
 export const LOG_X = 104, LOG_Y = 152;        // 卷/铺层 48×16（案板中心 x=128）
 export const KNIFE_Y = 138;                   // 柳刃 32×12
 export const PLATE_X = 96, PLATE_Y = 60;      // 碟子 64×44（上餐台台面）
-export const SERVE_X = 204, SERVE_Y = 84;     // 出餐铃 16×8（台面右端）
+export const SERVE_X = 176, SERVE_Y = 84;     // 出餐铃 16×8（台面中右，给最右侧点赞板让位）
+
+/* ---- 点赞板（右侧中部小挂板 28×34；图标 64×64 原图按 4× 密度 = 16×16 逻辑占位，和一颗食材同大） ---- */
+export const LIKE_BOARD = { x: 224, y: 70, w: 28, h: 34 };
+const LIKE_ICON_SIZE = 16;
+const LIKE_ICON_X = LIKE_BOARD.x + (LIKE_BOARD.w - LIKE_ICON_SIZE) / 2; // 230..245
+const LIKE_ICON_Y = LIKE_BOARD.y + 4;     // 74..89
+const LIKE_COUNT_CX = LIKE_BOARD.x + 14;  // 238
+const LIKE_COUNT_TOP = LIKE_BOARD.y + 22; // 92..98（阴影到 99）
+const LIKE_CLIP_Y = LIKE_BOARD.y + 20;    // 滚动裁剪条 90..100
+const LIKE_CLIP_H = 11;
 
 /* ---- 静态资源 ---- */
 const BACK = shopBack(W, H) as Sprite;                        // 三区店面背景（一次生成）
@@ -124,6 +136,9 @@ export const view = {
   knifeCut: 0,                       // 下刀深度偏移
   plateA: 0,                         // 碟子/成品透明度
   pieces: [] as { x: number; y: number }[],
+  likeRoll: null as { from: number; to: number; k: number } | null,  // 点赞数字滚动
+  likeBounceK: null as number | null,                               // 点赞图标弹跳进度
+  likeFloats: [] as { k: number; dx: number }[],                    // +1 飘字
 };
 
 export function resetView(): void {
@@ -135,6 +150,9 @@ export function resetView(): void {
   view.knifeCut = 0;
   view.plateA = 0;
   view.pieces = [];
+  view.likeRoll = null;
+  view.likeBounceK = null;
+  view.likeFloats = [];
 }
 
 /* ---- 焦点框来源由 main 注入（避免 render ↔ fsm 循环依赖） ---- */
@@ -150,17 +168,21 @@ function raster(sp: Sprite, scale: number): HTMLCanvasElement {
   if (!m) { m = new Map(); cache.set(sp, m); }
   let c = m.get(scale);
   if (!c) {
+    // density=1：每格 scale 物理像素；density=2：每格 scale/2（同一逻辑占位里 2× 像素密度）
+    const cell = scale / (sp.density ?? 1);
+    const pal = (sp.pal ?? PAL) as Record<string, string | undefined>;
     c = document.createElement('canvas');
-    c.width = sp.w * scale;
-    c.height = sp.h * scale;
+    c.width = Math.round(sp.w * cell);
+    c.height = Math.round(sp.h * cell);
     const g = c.getContext('2d')!;
     g.imageSmoothingEnabled = false;
     for (let y = 0; y < sp.h; y++)
       for (let x = 0; x < sp.w; x++) {
-        const col = (PAL as Record<string, string | undefined>)[sp.rows[y][x]];
+        const col = pal[sp.rows[y][x]];
         if (!col) continue;
         g.fillStyle = col;
-        g.fillRect(x * scale, y * scale, scale, scale);
+        const x0 = Math.round(x * cell), y0 = Math.round(y * cell);
+        g.fillRect(x0, y0, Math.round((x + 1) * cell) - x0, Math.round((y + 1) * cell) - y0);
       }
     m.set(scale, c);
   }
@@ -320,6 +342,102 @@ function drawCustomer(ctx: CanvasRenderingContext2D, s: GameState, t: number): v
   blit(ctx, CUSTOMERS[v % CUSTOMERS.length], CUSTOMER_X, CUSTOMER_Y + bob, 1, a);
 }
 
+/* ---- 点赞板：1× 像素木牌 + 2× 密度「原味金」图标 + 暖金像素计数 ---- */
+interface LikeInk { hi: string; mid: string; lo: string; shadow: string }
+const LIKE_INKS = LIKE_INK as unknown as { count: LikeInk; float: LikeInk };
+const LIKE_FONT = LIKE_DIGITS as unknown as Record<string, string[]>;
+const LIKE_GOLD_SPRITE = LIKE_GOLD_BADGE as unknown as Sprite;
+
+/** 累计数过长时缩写（计数区可容纳 4 个字符），如 9999 → 10k */
+function formatLikeCount(n: number): string {
+  if (n < 10000) return String(n);
+  if (n < 1000000) return `${Math.floor(n / 1000)}k`;
+  return `${Math.floor(n / 1000000)}m`;
+}
+
+function fillLogical(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x * SCALE), Math.round(y * SCALE), Math.round(w * SCALE), Math.round(h * SCALE));
+}
+
+/** 5×7 像素字：暖金三段（上两行高光 / 中三行主色 / 下两行暗部）+ 深咖阴影 */
+function drawLikeText(ctx: CanvasRenderingContext2D, text: string, cx: number, top: number, ink: LikeInk, pixel = 1, alpha = 1): void {
+  const u = SCALE * pixel;
+  const total = (text.length * 5 + (text.length - 1)) * pixel;
+  const x = Math.round((cx - total / 2) * SCALE);
+  const y = Math.round(top * SCALE);
+  const paint = (shadow: boolean, ox: number, oy: number) => {
+    ctx.globalAlpha = alpha;
+    let gx = x + ox;
+    for (const ch of text) {
+      const rows = LIKE_FONT[ch];
+      if (rows) for (let r = 0; r < 7; r++) {
+        ctx.fillStyle = shadow ? ink.shadow : (r < 2 ? ink.hi : r < 5 ? ink.mid : ink.lo);
+        const row = rows[r];
+        for (let c = 0; c < 5; c++) if (row[c] === '#') ctx.fillRect(gx + c * u, y + oy + r * u, u, u);
+      }
+      gx += 6 * u;
+    }
+    ctx.globalAlpha = 1;
+  };
+  paint(true, u, u);
+  paint(false, 0, 0);
+}
+
+function drawLikePlaque(ctx: CanvasRenderingContext2D): void {
+  const { x, y, w, h } = LIKE_BOARD;
+  fillLogical(ctx, x, y, w, h, PAL.K);                      // 外描边
+  fillLogical(ctx, x + 1, y + 1, w - 2, 1, PAL.B);         // 顶高光
+  fillLogical(ctx, x + 1, y + 1, 1, h - 2, PAL.B);         // 左高光
+  fillLogical(ctx, x + 1, y + h - 2, w - 2, 1, PAL.D);     // 底阴影
+  fillLogical(ctx, x + w - 2, y + 1, 1, h - 2, PAL.D);     // 右阴影
+  fillLogical(ctx, x + 2, y + 2, w - 4, h - 4, PAL.M);     // 木面：压暗成深胡桃色，不再抢主画面
+  // 木纹短线（露在图标左右两侧）
+  fillLogical(ctx, x + 3, y + 8, 2, 1, PAL.D);
+  fillLogical(ctx, x + 3, y + 18, 1, 2, PAL.D);
+  fillLogical(ctx, x + w - 5, y + 11, 2, 1, PAL.D);
+  fillLogical(ctx, x + w - 4, y + 20, 1, 2, PAL.D);
+  // 四角铜钉（暖金小点，和图标呼应）
+  for (const [nx, ny] of [[x + 2, y + 2], [x + w - 3, y + 2], [x + 2, y + h - 3], [x + w - 3, y + h - 3]])
+    fillLogical(ctx, nx, ny, 1, 1, PAL.H);
+}
+
+function drawLikeBoard(ctx: CanvasRenderingContext2D): void {
+  drawLikePlaque(ctx);
+
+  // 图标（原味金 64×64 原图 @ 4× 密度 = 16×16 逻辑占位）：点赞时阻尼弹簧 pop 一下
+  const base = raster(LIKE_GOLD_SPRITE, SCALE);
+  let pop = 1;
+  if (view.likeBounceK != null) {
+    const k = view.likeBounceK;
+    pop = 1 + 0.34 * Math.exp(-3.5 * k) * Math.sin(2.2 * Math.PI * k) * (1 - k);
+  }
+  const dw = Math.round(base.width * pop), dh = Math.round(base.height * pop);
+  const cx = LIKE_ICON_X * SCALE + base.width / 2;
+  const cy = LIKE_ICON_Y * SCALE + base.height / 2;
+  ctx.drawImage(base, Math.round(cx - dw / 2), Math.round(cy - dh / 2), dw, dh);
+
+  // 累计计数：滚动时旧数字上滑、新数字从下方滑入，裁剪在木牌内
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect((LIKE_BOARD.x + 2) * SCALE, LIKE_CLIP_Y * SCALE, (LIKE_BOARD.w - 4) * SCALE, LIKE_CLIP_H * SCALE);
+  ctx.clip();
+  const roll = view.likeRoll;
+  if (roll) {
+    drawLikeText(ctx, formatLikeCount(roll.from), LIKE_COUNT_CX, LIKE_COUNT_TOP - 9 * roll.k, LIKE_INKS.count);
+    drawLikeText(ctx, formatLikeCount(roll.to), LIKE_COUNT_CX, LIKE_COUNT_TOP + 9 * (1 - roll.k), LIKE_INKS.count);
+  } else {
+    drawLikeText(ctx, formatLikeCount(getLikes()), LIKE_COUNT_CX, LIKE_COUNT_TOP, LIKE_INKS.count);
+  }
+  ctx.restore();
+
+  // +1 飘字（1× 像素字，比小徽章略小，只作反馈不抢眼）
+  for (const f of view.likeFloats) {
+    const alpha = f.k < 0.55 ? 1 : Math.max(0, 1 - (f.k - 0.55) / 0.45);
+    drawLikeText(ctx, '+1', LIKE_COUNT_CX + 2 + f.dx, 83 - 11 * f.k, LIKE_INKS.float, 1, alpha);
+  }
+}
+
 /* ---- 主绘制 ---- */
 export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
   ctx.clearRect(0, 0, W * SCALE, H * SCALE);
@@ -358,10 +476,11 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
     for (const p of view.pieces) blit(ctx, PIECE, p.x, p.y, 1, view.plateA);
   }
 
-  // 顾客 + 订单卡 + 出餐铃
+  // 顾客 + 订单卡 + 出餐铃 + 点赞板
   drawCustomer(ctx, s, t);
   drawOrderCard(ctx, s);
   if (s.phase === 'ready') blit(ctx, BELL, SERVE_X, SERVE_Y);
+  drawLikeBoard(ctx);
 
   // 焦点框
   if (!s.busy) {

@@ -81,7 +81,7 @@ function promptText(s: GameState): string {
       const r = s.result!;
       const need = r.matched + r.missing;
       return r.perfect
-        ? `完美匹配「${orderTitle(s.order)}」！+¥${r.money} —— 空格接下一单`
+        ? `完美匹配「${orderTitle(s.order)}」！+¥${r.money}${s.liked ? ' · 顾客点赞 +1' : ''} —— 空格接下一单`
         : `出餐：夹心 ${r.matched}/${need}，多余 ${r.extra} 份 —— ¥${r.money} —— 空格接下一单`;
     }
   }

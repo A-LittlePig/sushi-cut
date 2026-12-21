@@ -18,6 +18,8 @@ export interface GameState {
   focus: string;
   /** 动画进行中锁输入 */
   busy: boolean;
+  /** 本单出餐是否获得了顾客点赞（完美匹配 + 概率命中） */
+  liked: boolean;
   /** 瞬时提示（错误原因等），hintUntil 之后过期 */
   hint: string;
   hintUntil: number;
@@ -34,6 +36,7 @@ export function newState(): GameState {
     cuts: 0,
     focus: 'nori',
     busy: false,
+    liked: false,
     hint: '',
     hintUntil: 0,
     shake: {},
