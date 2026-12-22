@@ -7,7 +7,7 @@ import { init as initInput, type InputHooks } from './game/input.js';
 import { init as initPointer } from './game/pointer.js';
 import { update as updateAnims, clear as clearAnims, debug as animDebug } from './game/anim.js';
 import { view } from './game/render.js';
-import { ING_NAME, contentFills, judgeOrder, orderTitle } from './data/recipes.js';
+import { ING_NAME, contentFills, matchItem, orderTitle } from './data/recipes.js';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 canvas.width = W * SCALE;
@@ -66,23 +66,37 @@ function promptText(s: GameState): string {
     case 'laying': {
       if (!s.layers.includes('nori')) return '先用海苔打底 —— 选中海苔按空格';
       if (!s.layers.includes('rice')) return '海苔好了 —— 接着铺醋饭';
-      const j = judgeOrder(s.order, contentFills(s.layers));
-      const miss = Object.entries(j.missingIds)
+      const remaining = s.order.items.filter((_, i) => s.results[i] === null);
+      const m = matchItem(remaining, contentFills(s.layers));
+      const miss = Object.entries(m.judge.missingIds)
         .map(([id, n]) => `${ING_NAME[id]}×${n}`).join('、');
-      if (miss) return `订单「${orderTitle(s.order)}」还差：${miss}`;
-      if (j.extra > 0) return `夹心够了，但多了 ${j.extra} 份 —— 照样能卷，出餐会打折`;
+      if (miss) return `「${remaining[m.index].name}」还差：${miss}`;
+      if (m.judge.extra > 0) return `夹心够了，但多了 ${m.judge.extra} 份 —— 照样能卷，出餐会打折`;
       return '料齐了 —— 选中案板按空格卷起来';
     }
     case 'rolling': return '卷起来了…';
     case 'cutting': return `下刀 ${s.cuts}/${CUT_TOTAL} —— 空格切一刀`;
     case 'plating': return '摆盘中…';
-    case 'ready': return '选中出餐铃按空格出餐';
+    case 'ready': {
+      const served = s.results.filter(Boolean).length;
+      return `出餐第 ${served + 1}/${s.order.items.length} 道 —— 选中出餐铃按空格`;
+    }
     case 'done': {
-      const r = s.result!;
-      const need = r.matched + r.missing;
-      return r.perfect
-        ? `完美匹配「${orderTitle(s.order)}」！+¥${r.money}${s.liked ? ' · 顾客点赞 +1' : ''} —— 空格接下一单`
-        : `出餐：夹心 ${r.matched}/${need}，多余 ${r.extra} 份 —— ¥${r.money} —— 空格接下一单`;
+      const like = s.liked ? ' · 顾客点赞 +1' : '';
+      if (s.order.items.length === 1) {
+        const r = s.results[0]!;
+        const need = r.matched + r.missing;
+        return r.perfect
+          ? `完美匹配「${orderTitle(s.order)}」！+¥${r.money}${like} —— 空格接下一单`
+          : `出餐：夹心 ${r.matched}/${need}，多余 ${r.extra} 份 —— ¥${r.money}${like} —— 空格接下一单`;
+      }
+      const detail = s.order.items
+        .map((it, i) => `${it.name} +¥${s.results[i]!.money}`).join('，');
+      const perfect = s.results.every(r => r!.perfect);
+      return perfect
+        // ? `整单完美！${detail} —— 共 +¥${s.money}${like} —— 空格接下一单`
+        ? `整单完美！—— 共 +¥${s.money}${like} —— 空格接下一单`
+        : `本单完成：${detail} —— 共 +¥${s.money}${like} —— 空格接下一单`;
     }
   }
 }

@@ -6,9 +6,9 @@ import {
   view, resetView, SLOT_POS, LOG_X, LOG_Y, KNIFE_Y, BOARD_X, BOARD_Y, PLATE_X, PLATE_Y,
   CUT_TOTAL, SERVE_X, SERVE_Y, deltaFor,
 } from './render.js';
-import { RACK, BASE_REQUIRED, MAX_FILLS, ING_NAME, contentFills, judgeOrder } from '../data/recipes.js';
+import { RACK, BASE_REQUIRED, MAX_FILLS, ING_NAME, contentFills, matchItem } from '../data/recipes.js';
 import { setHint, newState, type GameState } from './state.js';
-import { getLikes, tryEarnLike } from './likes.js';
+import { getLikes, tryEarnLike, likeChance } from './likes.js';
 import type { Focusable } from './input.js';
 
 const SEG = 48 / 6;
@@ -151,15 +151,47 @@ function plateAnim(s: GameState): void {
   });
 }
 
-/* ---- 出餐：结算只在此刻发生，铺错只能照单全收、按匹配率折价 ---- */
+/* ---- 出餐：自动匹配到一道未出餐菜品并即时结算（在线贪心，无需手动选单）
+   perfect 优先 → 匹配多优先 → 多余少优先 → 列表序靠前；铺错照单全收、按匹配率折价 ---- */
 function submit(s: GameState): void {
-  s.result = judgeOrder(s.order, contentFills(s.layers));
+  const remaining = s.order.items
+    .map((item, i) => ({ item, i }))
+    .filter(x => s.results[x.i] === null);
+  const { index, judge } = matchItem(remaining.map(x => x.item), contentFills(s.layers));
+  const hit = remaining[index];
+  s.results[hit.i] = judge;
+  s.money += judge.money;
+
+  if (s.results.every(r => r !== null)) {
+    finishOrder(s);
+  } else {
+    setHint(s, `「${s.order.items[hit.i].name}」出餐 +¥${judge.money}`, performance.now(), 1400);
+    nextRoll(s);
+  }
+}
+
+/** 同一顾客的下一道：碟子滑走、清卷台，回到铺料阶段（订单 / 已出餐标记 / 累计收入保留） */
+function nextRoll(s: GameState): void {
+  s.busy = true;
+  s.phase = 'plating';
+  tween(260, k => { view.plateA = 1 - k; }, () => {
+    view.plateA = 0;
+    view.pieces = [];
+    s.layers = [];
+    s.cuts = 0;
+    s.focus = 'nori';
+    s.phase = 'laying';
+    s.busy = false;
+  }, easeOutQuad);
+}
+
+/** 整单结束：点赞只看整单全完美，概率随菜品数走（见 likeChance） */
+function finishOrder(s: GameState): void {
   s.phase = 'done';
   s.focus = 'restart';
-  // 完美匹配后按概率获得顾客点赞：累计 +1 并播放点赞板反馈
-  if (s.result.perfect) {
+  if (s.results.every(r => r!.perfect)) {
     const before = getLikes();
-    if (tryEarnLike()) {
+    if (tryEarnLike(likeChance(s.order.items.length))) {
       s.liked = true;
       playLikeGain(before, before + 1);
     }

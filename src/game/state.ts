@@ -8,10 +8,12 @@ export interface GameState {
   phase: Phase;
   /** 实际铺上的层（任意顺序、可重复、可铺错）：'nori'/'rice'/夹心 id */
   layers: string[];
-  /** 本单目标（配方单或随机单，同构） */
+  /** 本单目标（配方单或随机单，1..3 道菜品，同构） */
   order: Order;
-  /** 出餐后的结算（ready→done 时写入） */
-  result: Judge | null;
+  /** 每道菜品的出餐结算；非 null 即已出餐（与 order.items 对齐） */
+  results: (Judge | null)[];
+  /** 本单累计收入（每卷出餐时累加） */
+  money: number;
   /** 已切刀数 0..5 */
   cuts: number;
   /** 当前焦点元素 id */
@@ -28,11 +30,13 @@ export interface GameState {
 }
 
 export function newState(): GameState {
+  const order = genOrder();
   return {
     phase: 'laying',
     layers: [],
-    order: genOrder(),
-    result: null,
+    order,
+    results: order.items.map(() => null),
+    money: 0,
     cuts: 0,
     focus: 'nori',
     busy: false,

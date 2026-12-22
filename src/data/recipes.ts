@@ -49,7 +49,7 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
-  /** 顾客点的菜品（当前每单 1 道；结构上已支持一名顾客点多种） */
+  /** 顾客点的菜品（1..3 道；出餐时逐道自动匹配，可乱序提交） */
   items: OrderItem[];
 }
 
@@ -63,16 +63,33 @@ function orderFills(order: Order): string[] {
   return order.items.flatMap(i => i.fills);
 }
 
+/** 每单菜品数及概率：60% 一道 / 30% 两道 / 10% 三道 */
+const ORDER_SIZES: Array<[number, number]> = [[1, 0.6], [2, 0.3], [3, 0.1]];
+
+function rollOrderSize(): number {
+  const r = Math.random();
+  let acc = 0;
+  for (const [n, p] of ORDER_SIZES) { acc += p; if (r < acc) return n; }
+  return 1;
+}
+
 /** 配方单 / 随机单同构：判分只认 Order，不关心来源 */
 export function genOrder(): Order {
-  // 70% 抽配方（等概率），30% 自由点单
+  const n = rollOrderSize();
   if (Math.random() < 0.7) {
-    const r = RECIPES[Math.floor(Math.random() * RECIPES.length)];
-    return { id: r.id, items: [{ name: r.name, fills: [...r.fills] }] };
+    // 抽 n 个不重复配方（多菜品时菜名各不相同）
+    const picks = [...RECIPES.keys()].sort(() => Math.random() - 0.5).slice(0, n);
+    return {
+      id: RECIPES[picks[0]].id,
+      items: picks.map(i => ({ name: RECIPES[i].name, fills: [...RECIPES[i].fills] })),
+    };
   }
-  const pool = [...FILL_POOL].sort(() => Math.random() - 0.5);
-  const picks = pool.slice(0, 1 + Math.floor(Math.random() * 3));
-  return { id: `rand-${Date.now() % 100000}`, items: [{ name: '自由订单', fills: picks }] };
+  // 自由单：每道菜独立抽 1..3 种夹心
+  const items = Array.from({ length: n }, () => {
+    const pool = [...FILL_POOL].sort(() => Math.random() - 0.5);
+    return { name: '自由订单', fills: pool.slice(0, 1 + Math.floor(Math.random() * 3)) };
+  });
+  return { id: `rand-${Date.now() % 100000}`, items };
 }
 
 /** 实际铺层 → 参与计价/成卷外观的夹心序列（结构性材料不计入，重复铺也不计入） */
@@ -93,11 +110,10 @@ export interface Judge {
   missingIds: Record<string, number>;
 }
 
-/** 夹心多重集合比对：全对 = 全额；否则按匹配率折价，每份多余再扣 */
-export function judgeOrder(order: Order, contents: string[]): Judge {
-  const fills = orderFills(order);
+/** 多重集合比对核心：全对 = 全额；否则按匹配率折价，每份多余再扣 */
+function judgeFills(required: string[], contents: string[]): Judge {
   const need: Record<string, number> = {};
-  fills.forEach(f => { need[f] = (need[f] ?? 0) + 1; });
+  required.forEach(f => { need[f] = (need[f] ?? 0) + 1; });
   const got: Record<string, number> = {};
   contents.forEach(f => { got[f] = (got[f] ?? 0) + 1; });
 
@@ -109,13 +125,41 @@ export function judgeOrder(order: Order, contents: string[]): Judge {
     matched += Math.min(n, h);
     if (n > h) missingIds[id] = n - h;
   }
-  const required = fills.length;
+  const requiredCount = required.length;
   const extra = contents.length - matched;
-  const perfect = matched === required && extra === 0;
+  const perfect = matched === requiredCount && extra === 0;
   const money = perfect
     ? BASE_PRICE
-    : Math.max(0, Math.round((BASE_PRICE * matched) / required) - extra * EXTRA_PENALTY);
-  return { perfect, matched, missing: required - matched, extra, money, missingIds };
+    : Math.max(0, Math.round((BASE_PRICE * matched) / requiredCount) - extra * EXTRA_PENALTY);
+  return { perfect, matched, missing: requiredCount - matched, extra, money, missingIds };
+}
+
+/** 单道菜品判分（出餐自动匹配的打分依据） */
+export function judgeItem(item: OrderItem, contents: string[]): Judge {
+  return judgeFills(item.fills, contents);
+}
+
+export interface Match {
+  /** 命中 remaining 中的下标（并列时取列表序靠前者，对应订单卡上的菜品编号） */
+  index: number;
+  judge: Judge;
+}
+
+/** 出餐自动匹配：在未出餐菜品里给当前卷选最佳一道（在线贪心结算）
+    perfect 优先 → matched 多优先 → extra 少优先 → 列表序靠前 */
+export function matchItem(remaining: OrderItem[], contents: string[]): Match {
+  let index = 0;
+  let judge = judgeItem(remaining[0], contents);
+  for (let i = 1; i < remaining.length; i++) {
+    const j = judgeItem(remaining[i], contents);
+    if (j.perfect && !judge.perfect ||
+        j.perfect === judge.perfect && (j.matched > judge.matched ||
+          j.matched === judge.matched && j.extra < judge.extra)) {
+      index = i;
+      judge = j;
+    }
+  }
+  return { index, judge };
 }
 
 export const ING_NAME: Record<string, string> = {
@@ -130,7 +174,7 @@ export const ING_NAME: Record<string, string> = {
 
 /** 顾客订单碎碎念模板：{0}/{1} 会被夹心食材名替换
     注意：纯风味文本，不得暗示任何游戏机制（如"多放点""放中间""卷紧""切薄"），
-    否则会误导玩家多铺料/改排序——判分只看夹心多重集合（见 judgeOrder）
+    否则会误导玩家多铺料/改排序——判分只看夹心多重集合（见 judgeItem）
     含 {1} 的模板只在订单有 ≥2 种夹心时才可能被选中（见 orderMurmur） */
 const MURMURS: string[] = [
   // —— 双夹心（{0}+{1}，保证都在订单里）——

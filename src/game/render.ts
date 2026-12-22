@@ -279,15 +279,18 @@ function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
 
-  // 当前页的菜：粗体菜名 → 食材清单 → 材料像素画（备足的淡化）
+  // 当前页的菜：粗体菜名 → 食材清单 → 材料像素画（已出餐整块淡化 + ✓；备足的食材淡化）
   const counts: Record<string, number> = {};
   for (const id of contentFills(s.layers)) counts[id] = (counts[id] ?? 0) + 1;
   const lo = cardPage * perPage;
   let cur = CONTENT_TOP;
-  for (const item of s.order.items.slice(lo, lo + perPage)) {
+  s.order.items.slice(lo, lo + perPage).forEach((item, k) => {
+    const served = s.results[lo + k] !== null;
+    const base = served ? 0.35 : 1;
+    ctx.globalAlpha = base;
     ctx.fillStyle = PAL.K;
     ctx.font = `bold ${6 * SCALE}px ${FONT}`;
-    ctx.fillText(item.name, cx, (TAG_Y + cur) * SCALE);
+    ctx.fillText(`${served ? '✓ ' : ''}${item.name}`, cx, (TAG_Y + cur) * SCALE);
     cur += 6;
 
     // 食材行：「食材：黄瓜 + 玉子烧」，超宽时逐级缩小字号
@@ -309,10 +312,11 @@ function drawOrderCard(ctx: CanvasRenderingContext2D, s: GameState): void {
     fills.forEach((id, i) => {
       const need = fills.filter(f => f === id).length;
       const ok = (counts[id] ?? 0) >= need;
-      blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + cur, 1, ok ? 0.35 : 1);
+      blit(ctx, (SPRITES as Record<string, Sprite>)[id], x0 + i * 24, TAG_Y + cur, 1, base * (ok ? 0.35 : 1));
     });
+    ctx.globalAlpha = 1;
     cur += 16 + ITEM_GAP;
-  }
+  });
 
   // 碎碎念：写在纸面底部的写单线上，超宽时逐级缩小字号（两侧给翻页箭头留位）
   const text = murmurFor(s.order);
