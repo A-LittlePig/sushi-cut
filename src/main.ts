@@ -53,7 +53,6 @@ const hooks: InputHooks = {
     if (state.phase === 'done') reset();
     else fsm.confirm(state);
   },
-  restart: reset,
   flipCard: dir => flipCardPage(dir),
 };
 initInput(hooks);

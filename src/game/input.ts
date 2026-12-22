@@ -1,4 +1,4 @@
-/* 键盘输入：方向键/WASD 空间导航焦点，Tab 换区域，空格/Enter 确认，R 重来 */
+/* 键盘输入：方向键/WASD 空间导航焦点，Tab 换区域，空格/Enter 确认 */
 
 const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'] as const;
 
@@ -15,7 +15,6 @@ export interface InputHooks {
   focus(): string;
   setFocus(id: string): void;
   confirm(): void;
-  restart(): void;
   /** 订单卡翻页（+/− 键）：dir=1 下一页，-1 上一页 */
   flipCard(dir: number): void;
 }
@@ -78,7 +77,6 @@ export function init(hooks: InputHooks): void {
       case 'Tab':        tabZone(hooks); break;
       case 'Space':
       case 'Enter':      hooks.confirm(); break;
-      case 'KeyR':       hooks.restart(); break;
       case 'Equal':
       case 'NumpadAdd':      hooks.flipCard(1); break;
       case 'Minus':
