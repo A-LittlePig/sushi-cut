@@ -209,7 +209,7 @@ export const BELL = mk([
 
 /* ============ 三区店面背景（启动时生成一张、每帧整张 blit）============
    寿司店侧视构图，按 y 划分三个横带（与 render.ts 的布局常量对应）：
-   顾客区 0..52    墨绿墙面 + 暖灯 + 木腰线（订单挂签、顾客画在此带）
+   顾客区 0..52    墨绿墙面 + 木腰线（订单挂签、顾客画在此带；暖灯由 art/lamp.js 叠加）
    上餐台 52..114  柜台：后沿阴影 / 台面木纹 / 前立面（碟子、出餐铃放台面上）
    厨师台 114..176 前景深色操作台（食材架、刀、案板） */
 export const ZONE = { WALL_END: 52, COUNTER_TOP: 58, COUNTER_BOT: 108, FRONT_TOP: 114 };
@@ -249,18 +249,7 @@ export function shopBack(w, h){
     if(y === 41 || x % 17 < 2) return 'b';
     return 'B';
   });
-  /* 暖灯 ×2（灯杆 + 灯罩 + 暖光晕） */
-  const lamp = lx => (x, y) => {
-    const dx = Math.abs(x - lx);
-    if(y === 7 && dx < 2) return 'M';                        // 吊杆
-    if(y >= 8 && y <= 13){
-      const r = 3 - (y - 8);
-      if(dx <= r) return (dx === r || y === 13) ? 'K' : (y >= 12 ? 'H' : 'X');
-    }
-    return null;
-  };
-  layers.push(lamp(118));
-  layers.push(lamp(158));
+  /* 暖灯已抽离为 art/lamp.js 的混合密度 sprite（CONE_LAMP），由 render.ts 叠加在背景之上 */
   return compose(w, h, (x, y) => {
     for(let i = layers.length - 1; i >= 0; i--){
       const c = layers[i](x, y);

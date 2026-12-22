@@ -4,6 +4,7 @@
 import { PAL, mk, mulberry32 } from '../../art/palette.js';
 import { SPRITES } from '../../art/sprites.js';
 import { LIKE_GOLD_BADGE, LIKE_DIGITS, LIKE_INK } from '../../art/like.js';
+import { CONE_LAMP } from '../../art/lamp.js';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, BELL, orderTag, FILL_OF, shopBack, customer } from '../../art/scenes.js';
 import { RACK, contentFills, orderMurmur, ING_NAME, type Order } from '../data/recipes.js';
 import { getLikes } from './likes.js';
@@ -44,6 +45,10 @@ const LIKE_CLIP_H = 11;
 
 /* ---- 静态资源 ---- */
 const BACK = shopBack(W, H) as Sprite;                        // 三区店面背景（一次生成）
+/* 暖灯：40×50 @2× 密度 → 20×25 逻辑像素，吊杆中心在 sprite 内 x=10，顶部挂 y=0。
+   光晕为暖光 × 墨绿墙 (E) 的预混抖动色，必须叠在背景墙面上。沿用旧灯位 x=118 / 158 */
+const LAMP = CONE_LAMP as unknown as Sprite;
+const LAMP_XS = [108, 148];                                   // sprite 左缘 = 吊杆中心 − 10
 const CUSTOMERS = Array.from({ length: 6 }, (_, i) => customer(i) as Sprite);
 const BOARD = board(64, 20);
 const PLATE = plate(64, 44);
@@ -189,13 +194,17 @@ function raster(sp: Sprite, scale: number): HTMLCanvasElement {
   return c;
 }
 
-/** 画一个 sprite；sx 为水平压缩系数（卷动画用），alpha 控制淡入 */
+/** 画一个 sprite；sx 为水平压缩系数（卷动画用），alpha 控制淡入。
+    density：逻辑占位 = w/density（2× 密度 sprite 的美术像素 = 0.5 逻辑像素），
+    栅格化尺寸 w*SCALE/density 与显示尺寸一致 → 整数倍放大，混合密度不糊、不丢像素 */
 function blit(ctx: CanvasRenderingContext2D, sp: Sprite, x: number, y: number, sx = 1, alpha = 1): void {
   const c = raster(sp, SCALE);
-  const dw = Math.max(1, Math.round(sp.w * SCALE * sx));
-  const dx = Math.round(x * SCALE + (sp.w * SCALE - dw) / 2);
+  const k = sp.density ?? 1;
+  const w = sp.w * SCALE / k;
+  const dw = Math.max(1, Math.round(w * sx));
+  const dx = Math.round(x * SCALE + (w - dw) / 2);
   ctx.globalAlpha = alpha;
-  ctx.drawImage(c, dx, Math.round(y * SCALE), dw, Math.round(sp.h * SCALE));
+  ctx.drawImage(c, dx, Math.round(y * SCALE), dw, Math.round(sp.h * SCALE / k));
   ctx.globalAlpha = 1;
 }
 
@@ -449,6 +458,9 @@ export function draw(ctx: CanvasRenderingContext2D, s: GameState): void {
 
   // 三区店面背景（顾客区 / 上餐台 / 厨师台）
   blit(ctx, BACK, 0, 0);
+
+  // 暖灯 ×2（锥形吊灯 + 暖光晕，混合密度 sprite，blit 内按 density 半格栅格化）
+  LAMP_XS.forEach(x => blit(ctx, LAMP, x, 0));
 
   // 食材架（自由铺料：不淡化，可重复取用；错按的抖动）
   RACK.forEach((id, i) => {

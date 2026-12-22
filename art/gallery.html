@@ -57,6 +57,7 @@
 import { PAL, TRANSPARENT } from './palette.js';
 import { SPRITES } from './sprites.js';
 import { LIKE_GOLD, LIKE_SOFT, LIKE_DIGITS, LIKE_INK } from './like.js';
+import { DOME_LAMP, DOME_LAMP_NOHALO, CONE_LAMP, CONE_LAMP_NOHALO } from './lamp.js';
 import { tween, update as updateAnims, easeOutQuad } from '../src/game/anim.ts';
 import { board, plate, makiLog, sliceLog, cutPiece, flatLayers, onBoard, FILL_OF, plated }
   from './scenes.js';
@@ -127,6 +128,13 @@ const GROUPS = [
       { like: LIKE_GOLD, cap:['A · 原味金（原图配色）','64×64 @2× · 点画布试试点赞'] },
       { like: LIKE_SOFT, cap:['B · 低饱和店风','64×64 @2× · 点画布试试点赞'] },
     ]},
+  { title:'09 · 暖灯重绘（混合密度 2×）', note:'灯已从 shopBack 的程序化倒三角抽离为独立 sprite，density=2（1 美术像素 = 0.5 逻辑像素）——圆顶 48×60 @2× → 24×30 逻辑，锥形 40×50 @2× → 20×25 逻辑（B 已接入游戏，render.ts 叠在背景上）。暖光 = 白心→淡黄→暖黄→琥珀四段同心阶 + 光晕抖动；光晕 g1..g4 为暖光 × 墨绿墙 (E) 的预混色，所以带光晕版叠在墙色上查看（无光晕版直接看灯体）。光晕层可拆（*_NOHALO），后续可做闪烁/呼吸',
+    items:[
+      { sp: DOME_LAMP,        wall:true, cap:['A · 黄铜圆顶吊灯 + 暖光晕','48×60 @2× → 24×30 逻辑'] },
+      { sp: DOME_LAMP_NOHALO,            cap:['A2 · 同图去光晕','光晕层独立，可运行时叠加/闪烁'] },
+      { sp: CONE_LAMP,        wall:true, cap:['B · 锥形简约吊灯 + 暖光晕','40×50 @2× → 20×25 逻辑'] },
+      { sp: CONE_LAMP_NOHALO,            cap:['B2 · 同图去光晕','光晕层独立，可运行时叠加/闪烁'] },
+    ]},
 ];
 
 /* ============ 渲染器 ============ */
@@ -150,17 +158,36 @@ function drawCanvas(sp, scale){
 }
 /* 终端渲染：▀ 上半块 = 上像素色，背景 = 下像素色（PowerShell 同款思路） */
 function drawTerm(sp){
+  const pal = sp.pal ?? PAL;
   let out = '';
   for(let y = 0; y < sp.h; y += 2){
     let line = '';
     for(let x = 0; x < sp.w; x++){
-      const t = PAL[sp.rows[y][x]] || TRANSPARENT;
-      const b = (y+1 < sp.h) ? (PAL[sp.rows[y+1][x]] || TRANSPARENT) : TRANSPARENT;
+      const t = pal[sp.rows[y][x]] || TRANSPARENT;
+      const b = (y+1 < sp.h) ? (pal[sp.rows[y+1][x]] || TRANSPARENT) : TRANSPARENT;
       line += `<span style="color:${t};background:${b}">▀</span>`;
     }
     out += line + '\n';
   }
   return `<pre class="ansi">${out}</pre>`;
+}
+/* 墙面合成预览：先铺顾客区墨绿墙（E + 斑点，与 shopBack 同规律），再叠 sprite——
+   验证光晕预混色 g1..g4 在真实墙面上是否读作柔光 */
+function drawWallPreview(sp, scale){
+  const base = drawCanvas(sp, scale);
+  const c = document.createElement('canvas');
+  c.width = base.width; c.height = base.height;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = PAL.E; g.fillRect(0, 0, c.width, c.height);
+  const cell = scale / (sp.density ?? 1);
+  g.fillStyle = PAL.e;
+  for(let y = 0; y < sp.h; y++)
+    for(let x = 0; x < sp.w; x++)
+      if((x * 7 + y * 13) % 29 === 0 && sp.rows[y][x] === '.')
+        g.fillRect(Math.round(x * cell), Math.round(y * cell), Math.ceil(cell), Math.ceil(cell));
+  g.drawImage(base, 0, 0);
+  return c;
 }
 function drawSwatch(hex, scale){
   const c = document.createElement('canvas');
@@ -343,7 +370,8 @@ function paint(){
     if(it.like){ prepareLike(it.likeItem); return; }
     it.frame.innerHTML = '';
     if(MODE === 'pixel'){
-      it.frame.appendChild(it.swatch ? drawSwatch(it.swatch, SCALE) : drawCanvas(it.sp, SCALE));
+      it.frame.appendChild(it.swatch ? drawSwatch(it.swatch, SCALE)
+        : it.wall ? drawWallPreview(it.sp, SCALE) : drawCanvas(it.sp, SCALE));
     } else {
       it.frame.innerHTML = it.swatch
         ? `<pre class="ansi" style="color:${it.swatch}">████████</pre>`
